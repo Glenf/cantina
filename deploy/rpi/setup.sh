@@ -267,11 +267,14 @@ stage_airplay() {
   sudo systemctl enable nqptp.service
   sudo systemctl restart nqptp.service
 
+  # Pinned: the AirPlay adapter is verified against this version's D-Bus/MPRIS behaviour.
+  local shairport_ref="5.6.3"
   if [[ -d "${HOME}/src/shairport-sync/.git" ]]; then
-    git -C "${HOME}/src/shairport-sync" pull --ff-only
+    git -C "${HOME}/src/shairport-sync" fetch --tags
   else
     git clone https://github.com/mikebrady/shairport-sync.git "${HOME}/src/shairport-sync"
   fi
+  git -C "${HOME}/src/shairport-sync" checkout --detach "${shairport_ref}"
   (
     cd "${HOME}/src/shairport-sync"
     autoreconf -fi

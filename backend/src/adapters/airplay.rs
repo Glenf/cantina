@@ -178,6 +178,22 @@ pub fn mpris_position_to_ms(micros: i64) -> Option<u64> {
     u64::try_from(micros).ok().map(|micros| micros / 1_000)
 }
 
+/// Track length in milliseconds from shairport-sync's `ProgressString`.
+///
+/// The string is `start/current/end` RTP timestamps at 44100 per second, wrapping at `u32`.
+/// shairport-sync 5.6.3 drops `mpris:length` on a track change; this string still has the span.
+#[must_use]
+pub fn progress_duration_ms(progress: &str) -> Option<u64> {
+    let mut stamps = progress.split('/').map(|part| part.parse::<u32>().ok());
+    let (Some(Some(start)), Some(Some(_)), Some(Some(end)), None) =
+        (stamps.next(), stamps.next(), stamps.next(), stamps.next())
+    else {
+        return None;
+    };
+    let frames = u64::from(end.wrapping_sub(start));
+    (frames > 0).then(|| frames * 1_000 / 44_100)
+}
+
 /// Parses a `file://` URI into a safe absolute local path, rejecting traversal and NUL bytes.
 #[must_use]
 pub fn parse_file_uri_path(uri: &str) -> Option<PathBuf> {
@@ -283,6 +299,7 @@ mod linux {
     use super::{
         AirPlayConfig, ArtworkHold, DbusBus, level_to_airplay_db, load_local_artwork,
         map_mpris_playback_status, mpris_position_to_ms, mpris_volume_to_level,
+        progress_duration_ms,
     };
     use crate::adapters::sleep_or_shutdown;
     use crate::artwork::ArtworkStore;
@@ -309,6 +326,10 @@ mod linux {
     )]
     trait RemoteControl {
         fn set_airplay_volume(&self, volume: f64) -> zbus::Result<()>;
+
+        /// `start/current/end` RTP timestamps of the current track.
+        #[zbus(property)]
+        fn progress_string(&self) -> zbus::Result<String>;
     }
 
     #[proxy(
@@ -472,6 +493,14 @@ mod linux {
             .build()
             .await
             .map_err(|err| format!("shairport-sync MPRIS live init failed: {err}"))?;
+        let remote = RemoteControlProxy::new(&conn)
+            .await
+            .map_err(|err| format!("shairport-sync RemoteControl init failed: {err}"))?;
+        let remote_live = RemoteControlProxy::builder(&conn)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .map_err(|err| format!("shairport-sync RemoteControl live init failed: {err}"))?;
 
         // Subscribe to owner changes before the initial live probe so a quick exit is never missed.
         let mut owner_stream = native
@@ -487,6 +516,7 @@ mod linux {
         let mut can_next_stream = player.receive_can_go_next_changed().await;
         let mut can_prev_stream = player.receive_can_go_previous_changed().await;
         let mut volume_stream = player.receive_volume_changed().await;
+        let mut progress_stream = remote.receive_progress_string_changed().await;
 
         let mut is_active = native_live
             .active()
@@ -512,6 +542,7 @@ mod linux {
         let mut art_hold = ArtworkHold::default();
         let mut playing = sync_player_state(
             &player_live,
+            &remote_live,
             is_active,
             &mut last_caps,
             &mut track,
@@ -558,6 +589,7 @@ mod linux {
                     art_hold.take();
                     playing = sync_player_state(
                         &player_live,
+                        &remote_live,
                         is_active,
                         &mut last_caps,
                         &mut track,
@@ -593,7 +625,7 @@ mod linux {
                         continue;
                     }
                     if let Ok(map) = prop.get().await {
-                        let next = extract_mpris_track(&map, config, artwork).await;
+                        let next = extract_mpris_track(&map, &remote_live, config, artwork).await;
                         if !art_hold.offer(next.as_ref(), Instant::now()) {
                             track = next;
                             send_track(&player_live, &mut track, events).await;
@@ -633,6 +665,15 @@ mod linux {
                         return Err("capability property stream ended".into());
                     }
                     refresh_capabilities(&player_live, &mut last_caps, events).await;
+                }
+                maybe_progress = progress_stream.next() => {
+                    if maybe_progress.is_none() {
+                        return Err("progress string stream ended".into());
+                    }
+                    // shairport-sync may send the new track's progress after its metadata.
+                    if is_active && refresh_fallback_duration(&player_live, &remote_live, &mut track).await {
+                        send_track(&player_live, &mut track, events).await;
+                    }
                 }
                 _ = position_tick.tick(), if playing && track.is_some() => {
                     send_track(&player_live, &mut track, events).await;
@@ -713,8 +754,13 @@ mod linux {
     }
 
     /// Sends the current track and playback state; returns whether the session is playing.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Loop state is borrowed from monitor_once; a struct would only rename it"
+    )]
     async fn sync_player_state(
         player_live: &MprisPlayerProxy<'_>,
+        remote_live: &RemoteControlProxy<'_>,
         active: bool,
         last_caps: &mut SourceCapabilities,
         track: &mut Option<TrackMetadata>,
@@ -742,7 +788,7 @@ mod linux {
         }
 
         if let Ok(map) = player_live.metadata().await {
-            *track = extract_mpris_track(&map, config, artwork).await;
+            *track = extract_mpris_track(&map, remote_live, config, artwork).await;
             send_track(player_live, track, events).await;
         }
 
@@ -761,8 +807,43 @@ mod linux {
         state == PlaybackState::Playing
     }
 
+    fn mpris_length_ms(map: &HashMap<String, OwnedVariant>) -> Option<u64> {
+        map.get("mpris:length")
+            .and_then(|val| {
+                u64::try_from(val)
+                    .ok()
+                    .or_else(|| i64::try_from(val).ok().and_then(|v| u64::try_from(v).ok()))
+            })
+            .map(|micros| micros / 1_000)
+    }
+
+    async fn progress_fallback_ms(remote_live: &RemoteControlProxy<'_>) -> Option<u64> {
+        let progress = remote_live.progress_string().await.ok()?;
+        progress_duration_ms(&progress)
+    }
+
+    /// Re-derives `track`'s length from `ProgressString` when MPRIS has none; returns whether it changed.
+    async fn refresh_fallback_duration(
+        player_live: &MprisPlayerProxy<'_>,
+        remote_live: &RemoteControlProxy<'_>,
+        track: &mut Option<TrackMetadata>,
+    ) -> bool {
+        let Some(meta) = track.as_mut() else {
+            return false;
+        };
+        let map = player_live.metadata().await.unwrap_or_default();
+        if mpris_length_ms(&map).is_some() {
+            return false;
+        }
+        let duration_ms = progress_fallback_ms(remote_live).await;
+        let changed = meta.duration_ms != duration_ms;
+        meta.duration_ms = duration_ms;
+        changed
+    }
+
     async fn extract_mpris_track(
         map: &HashMap<String, OwnedVariant>,
+        remote_live: &RemoteControlProxy<'_>,
         config: &AirPlayConfig,
         artwork: &ArtworkStore,
     ) -> Option<TrackMetadata> {
@@ -786,14 +867,10 @@ mod linux {
             return None;
         }
 
-        let duration_ms = map
-            .get("mpris:length")
-            .and_then(|val| {
-                u64::try_from(val)
-                    .ok()
-                    .or_else(|| i64::try_from(val).ok().and_then(|v| u64::try_from(v).ok()))
-            })
-            .map(|micros| micros / 1_000);
+        let duration_ms = match mpris_length_ms(map) {
+            Some(ms) => Some(ms),
+            None => progress_fallback_ms(remote_live).await,
+        };
 
         let artwork = match map
             .get("mpris:artUrl")
@@ -913,6 +990,24 @@ mod tests {
         assert!((level_to_airplay_db(VolumeLevel::MIN) - -30.0).abs() < f64::EPSILON);
         assert!((level_to_airplay_db(VolumeLevel::clamped(60)) - -12.0).abs() < 1e-9);
         assert!(level_to_airplay_db(VolumeLevel::MAX).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn derives_track_length_from_progress_string() {
+        // Observed on the Pi for a 3:06 track whose MPRIS metadata had no `mpris:length`.
+        assert_eq!(
+            progress_duration_ms("116985580/116991743/125230516"),
+            Some(186_960)
+        );
+        // RTP timestamps wrap around u32.
+        assert_eq!(
+            progress_duration_ms("4294962296/4294962296/39100"),
+            Some(1_000)
+        );
+        assert_eq!(progress_duration_ms("5/5/5"), None);
+        assert_eq!(progress_duration_ms(""), None);
+        assert_eq!(progress_duration_ms("1/2"), None);
+        assert_eq!(progress_duration_ms("a/b/c"), None);
     }
 
     #[test]
