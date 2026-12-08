@@ -118,7 +118,7 @@
           No PIN is set yet. Use 4 to 8 digits. The PIN protects settings; playback stays open to
           everyone.
         {:else}
-          Playback works without a PIN. Forgot it? Run <code>deploy.sh --setup</code> again.
+          Playback works without a PIN. Forgot it? On the Pi, run <code>cantina-server set-pin</code>.
         {/if}
       </p>
     </div>
