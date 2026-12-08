@@ -15,6 +15,11 @@
   ```
 - `cantina-server` embeds `../frontend/build` via `rust-embed`, so the frontend SPA builds before cross-compiling Rust. `deploy/rpi/build.sh` verifies `openapi.json` and `api.generated.ts` drift without editing tracked files.
 
+## CI & git hooks
+
+- `.github/workflows/ci.yml` is the gate: Rust fmt/clippy/test, frontend `vp run check` and tests, both OpenAPI drift checks, ShellCheck and `deploy/rpi/tests`. Keep it green.
+- `.githooks/` (enable with `git config core.hooksPath .githooks`) runs the fast subset: pre-commit fmt/lint, pre-push clippy and drift checks.
+
 ## Reference pointers
 
 - Domain terminology and preferred names: [GLOSSARY.md](GLOSSARY.md)

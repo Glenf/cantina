@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fast format/lint on the staged side of the repo. CI is the real gate; skip with --no-verify.
+set -e
+staged=$(git diff --cached --name-only)
+if echo "$staged" | grep -q '^backend/'; then cargo fmt --all -- --check; fi
+if echo "$staged" | grep -q '^frontend/'; then (cd frontend && pnpm exec vp check); fi

@@ -184,7 +184,7 @@ net.ipv4.ip_unprivileged_port_start=80
 EOF
   sudo sysctl --system >/dev/null
 
-  if ! id -nG "${USER_NAME}" | tr ' ' '\n' | grep -qx "audio"; then
+  if [[ " $(id -nG "${USER_NAME}") " != *" audio "* ]]; then
     sudo usermod -aG audio "${USER_NAME}"
     NEEDS_REBOOT=true
   fi

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Clippy, plus OpenAPI drift checks when the HTTP types changed. CI is the real gate; skip with --no-verify.
+set -e
+cargo clippy --workspace --all-targets --all-features -q -- -D warnings
+if git diff --name-only origin/main...HEAD 2>/dev/null | grep -q '^backend/src/http/'; then
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  cargo run -q -p cantina-server --bin export_openapi -- "$tmp"
+  cmp -s openapi.json "$tmp" || { echo "openapi.json is stale. Run: cargo run -p cantina-server --bin export_openapi" >&2; exit 1; }
+  (cd frontend && pnpm exec vp run generate:api)
+  git diff --quiet frontend/src/lib/types/api.generated.ts || { echo "api.generated.ts is stale; regenerated it, commit the change." >&2; exit 1; }
+fi
