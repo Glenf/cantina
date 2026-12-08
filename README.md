@@ -13,6 +13,29 @@ Any browser on your network can see what is playing, with cover art and track pr
 - **Themes:** Lounge, Imperial and Hi-Fi, each in light and dark mode.
 - **Mock mode:** develop on macOS without a Pi or audio hardware.
 
+## Screenshots
+
+Now playing in each Theme, dark and light:
+
+| Theme    | Dark                                                         | Light                                                          |
+| -------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| Lounge   | ![Lounge, dark](docs/screenshots/now-playing-lounge-dark.png)     | ![Lounge, light](docs/screenshots/now-playing-lounge-light.png)     |
+| Imperial | ![Imperial, dark](docs/screenshots/now-playing-imperial-dark.png) | ![Imperial, light](docs/screenshots/now-playing-imperial-light.png) |
+| Hi-Fi    | ![Hi-Fi, dark](docs/screenshots/now-playing-hifi-dark.png)        | ![Hi-Fi, light](docs/screenshots/now-playing-hifi-light.png)        |
+
+On a phone:
+
+<p>
+  <img src="docs/screenshots/mobile-lounge-dark.png" alt="Lounge, dark, on a phone" width="260">
+  <img src="docs/screenshots/mobile-imperial-light.png" alt="Imperial, light, on a phone" width="260">
+</p>
+
+Settings: the PIN screen, the overview and the Cantina page:
+
+| PIN                                                  | Overview                                                       | Cantina                                                      |
+| ---------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| ![Settings PIN](docs/screenshots/settings-pin.png) | ![Settings overview](docs/screenshots/settings-overview.png) | ![Settings, Cantina](docs/screenshots/settings-cantina.png) |
+
 ## Install on a Raspberry Pi
 
 You need:
