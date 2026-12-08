@@ -105,6 +105,16 @@ vp run check     # format, lint, svelte-check
 vp test --run
 ```
 
+CI (`.github/workflows/ci.yml`) runs these checks on every pull request. It also checks that `openapi.json` and `api.generated.ts` are up to date, and it runs ShellCheck and the deploy script tests.
+
+For faster feedback, turn on the git hooks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The pre-commit hook checks formatting and lint for the parts you staged. The pre-push hook runs Clippy and, if the API types changed, the OpenAPI checks.
+
 ### Project layout
 
 | Path | Contents |
