@@ -1,0 +1,15 @@
+[Unit]
+Description=Cantina Audio Appliance Server
+After=network-online.target pipewire.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/cantina/cantina.env
+EnvironmentFile=-/var/lib/cantina/settings.env
+ExecStart=/opt/cantina/bin/cantina-server
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

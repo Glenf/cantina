@@ -1,0 +1,43 @@
+[package]
+name = "cantina-server"
+description = "Cantina Raspberry Pi audio receiver backend and SPA host"
+default-run = "cantina-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+docs-ui = ["aide/scalar"]
+
+[dependencies]
+aide = { version = "0.15", features = ["axum", "axum-json", "axum-ws"] }
+argon2 = "0.6.0"
+axum = { version = "0.8", features = ["ws"] }
+bytes = "1"
+futures-util = "0.3"
+nix = { version = "0.32.0", default-features = false, features = ["fs", "net"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+schemars = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29"
+tower-http = { version = "0.7", features = ["trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.6", default-features = false, features = ["proxy", "tokio"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

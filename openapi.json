@@ -1,0 +1,2218 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Cantina Audio Appliance",
+    "summary": "Unversioned HTTP & WebSocket interface for the Cantina receiver appliance",
+    "version": "1.0"
+  },
+  "paths": {
+    "/api/info": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get static server runtime information",
+        "operationId": "getInfo",
+        "responses": {
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_ServerInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Get canonical player state snapshot",
+        "operationId": "getPlayer",
+        "responses": {
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_PlayerStateView"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/volume": {
+      "patch": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Update master output volume and/or mute state",
+        "operationId": "patchVolume",
+        "requestBody": {
+          "description": "Partial update to master volume and/or mute state (`PATCH /api/player/volume`).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_VolumeState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty patch or volume level outside 0..=100",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Volume controller failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/source": {
+      "put": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Select an available audio source as active",
+        "operationId": "selectSource",
+        "requestBody": {
+          "description": "Request body for `PUT /api/player/source`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_PlayerStateView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Requested source is unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Coordinator failure",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/transport": {
+      "post": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Dispatch an asynchronous transport action to the active source",
+        "operationId": "sendTransport",
+        "requestBody": {
+          "description": "Request body for `POST /api/player/transport`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_TransportAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No active source, source unavailable, or capability unsupported",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Receiver adapter failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artwork/{source}/{hash}": {
+      "get": {
+        "tags": [
+          "artwork"
+        ],
+        "summary": "Fetch cached track cover art bytes",
+        "operationId": "getArtwork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "style": "simple"
+          },
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SourceId"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Cached image bytes",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "description": "Artwork not found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/session": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Whether a settings PIN exists, whether this client holds a session, and until when settings are locked",
+        "operationId": "getSettingsSession",
+        "responses": {
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_SettingsSessionView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Start a settings session with the PIN; sets the session cookie",
+        "operationId": "startSettingsSession",
+        "requestBody": {
+          "description": "Request body for `POST /api/settings/session`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Session started"
+          },
+          "400": {
+            "description": "PIN is not 4 to 8 digits",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong PIN, or no PIN is set (wrong_pin)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Five wrong PINs: settings are locked for 5 minutes (locked); `Retry-After` is in seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "End this client's settings session (Lock settings)",
+        "operationId": "endSettingsSession",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Session ended"
+          }
+        }
+      }
+    },
+    "/api/settings/pin": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set the first settings PIN, or change it with the current PIN; other sessions end",
+        "operationId": "setSettingsPin",
+        "requestBody": {
+          "description": "Request body for `PUT /api/settings/pin`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No content"
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "New PIN is not 4 to 8 digits",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A PIN exists and there is no session (unauthorized), or the current PIN is wrong (wrong_pin)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another request set the first PIN meanwhile",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read the editable settings",
+        "operationId": "getSettings",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_SettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Save the changed settings; a name change runs cantina-apply-settings",
+        "operationId": "patchSettings",
+        "requestBody": {
+          "description": "Body of `PATCH /api/settings`: only the fields to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_SettingsView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid; nothing was written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "settings.env was written, but cantina-apply-settings failed (apply_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/device": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read the Pi's board, CPU, memory, disk and network details now",
+        "operationId": "getDevice",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_DeviceView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/audio": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "List the audio Outputs and which one plays",
+        "operationId": "getAudio",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_AudioView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "PipeWire cannot be asked (adapter_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Switch to an Output; the volume in the player state becomes that Output's own level",
+        "operationId": "putAudio",
+        "requestBody": {
+          "description": "Request body for `PUT /api/settings/audio`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectOutputRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_AudioView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No Output has that id (not_found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Output is not connected (output_unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "PipeWire cannot be asked or did not switch (adapter_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/wifi": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "List the nearby and saved Wi-Fi networks",
+        "operationId": "getWifi",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_WifiView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NetworkManager cannot be asked (wifi_unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/wifi/connect": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Join a network, adding a profile when it is not saved; returns the new Wi-Fi view",
+        "operationId": "connectWifi",
+        "requestBody": {
+          "description": "Request body for `POST /api/settings/wifi/connect`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WifiConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_WifiView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ssid or password is invalid (invalid_request), or a secured network that is not saved has no password or a wrong one (wifi_wrong_password)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another Wi-Fi action is running (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "NetworkManager did not connect (wifi_connect_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NetworkManager cannot be asked (wifi_unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/wifi/saved/{id}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Forget a saved Wi-Fi network; returns the new Wi-Fi view",
+        "operationId": "forgetWifi",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "The `NetworkManager` connection UUID.",
+            "required": true,
+            "schema": {
+              "description": "The `NetworkManager` connection UUID.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_WifiView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No saved Wi-Fi network has that id (not_found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another Wi-Fi action is running (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NetworkManager cannot be asked or refused the delete (wifi_unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ArtworkPath": {
+        "description": "Path parameters for `GET /api/artwork/{source}/{hash}`.",
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceId"
+          }
+        },
+        "required": [
+          "source",
+          "hash"
+        ]
+      },
+      "AudioView": {
+        "description": "Payload of `GET` and `PUT /api/settings/audio`.",
+        "type": "object",
+        "properties": {
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutputView"
+            }
+          }
+        },
+        "required": [
+          "outputs"
+        ]
+      },
+      "BoardView": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uptime_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "model",
+          "os",
+          "uptime_seconds"
+        ]
+      },
+      "CpuView": {
+        "type": "object",
+        "properties": {
+          "cores": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "load": {
+            "description": "Load average over 1, 5 and 15 minutes.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 3,
+            "minItems": 3
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "temperature_c": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "usage_percent": {
+            "description": "Share of all cores in use, 0 to 100, over a quarter of a second.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        },
+        "required": [
+          "cores",
+          "load",
+          "model",
+          "temperature_c",
+          "usage_percent"
+        ]
+      },
+      "DeviceView": {
+        "description": "Payload of `GET /api/settings/device`. Sizes are in bytes.",
+        "type": "object",
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/BoardView"
+          },
+          "cpu": {
+            "$ref": "#/components/schemas/CpuView"
+          },
+          "disk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lan": {
+            "description": "`null` when `eth0` does not exist.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetworkView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "$ref": "#/components/schemas/MemoryView"
+          },
+          "services": {
+            "description": "Cantina's services that are running, in a fixed order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceView"
+            }
+          },
+          "wifi": {
+            "description": "`null` when `wlan0` does not exist.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NetworkView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "board",
+          "cpu",
+          "disk",
+          "lan",
+          "memory",
+          "services",
+          "wifi"
+        ]
+      },
+      "DiskView": {
+        "type": "object",
+        "properties": {
+          "free_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "free_bytes",
+          "total_bytes",
+          "used_bytes"
+        ]
+      },
+      "Envelope_for_AudioView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AudioView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_DeviceView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DeviceView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_PlayerStateView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PlayerStateView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_ServerInfo": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerInfo"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_SettingsSessionView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SettingsSessionView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_SettingsView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SettingsView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_TransportAccepted": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TransportAccepted"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_VolumeState": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VolumeState"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_WifiView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WifiView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "MemoryView": {
+        "type": "object",
+        "properties": {
+          "available_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "description": "Total minus available, as `free` counts it.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "zram_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "zram_used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "available_bytes",
+          "total_bytes",
+          "used_bytes",
+          "zram_total_bytes",
+          "zram_used_bytes"
+        ]
+      },
+      "NetworkView": {
+        "description": "One network interface. `ssid` and `signal_percent` are only ever set for Wi-Fi.",
+        "type": "object",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "ipv4": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ipv6": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signal_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          },
+          "speed_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0
+          },
+          "ssid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connected",
+          "ipv4",
+          "ipv6",
+          "mac",
+          "signal_percent",
+          "speed_mbps",
+          "ssid"
+        ]
+      },
+      "OutputKind": {
+        "description": "What an Output is plugged into. Declared in list order.",
+        "type": "string",
+        "enum": [
+          "jack",
+          "hdmi",
+          "usb",
+          "dac",
+          "other"
+        ]
+      },
+      "OutputView": {
+        "description": "One place the sound can leave the appliance.",
+        "type": "object",
+        "properties": {
+          "active": {
+            "description": "The Output that is playing now.",
+            "type": "boolean"
+          },
+          "connected": {
+            "description": "`false` when the device is known but nothing is plugged in; it cannot be selected.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The `PipeWire` sink name; what `PUT /api/settings/audio` takes.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OutputKind"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "connected",
+          "id",
+          "kind",
+          "label"
+        ]
+      },
+      "PinRequest": {
+        "description": "Request body for `POST /api/settings/session`.",
+        "type": "object",
+        "properties": {
+          "pin": {
+            "description": "4 to 8 digits.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ]
+      },
+      "PlaybackState": {
+        "description": "Normalized playback state for a source or the overall appliance.",
+        "type": "string",
+        "enum": [
+          "stopped",
+          "paused",
+          "playing"
+        ]
+      },
+      "PlayerStateView": {
+        "description": "Wire projection of [`PlayerState`] returned by `GET /api/player`, `PUT /api/player/source`,\n and WebSocket `state` frames.",
+        "type": "object",
+        "properties": {
+          "active_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "playback": {
+            "$ref": "#/components/schemas/PlaybackState"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/SourcesView"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volume": {
+            "$ref": "#/components/schemas/VolumeState"
+          }
+        },
+        "required": [
+          "active_source",
+          "playback",
+          "sources",
+          "track",
+          "volume"
+        ]
+      },
+      "Problem": {
+        "title": "Problem",
+        "description": "RFC 9457 Problem Details payload (`application/problem+json`) returned for all API errors.",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/ProblemCode"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "retry_after": {
+            "description": "Seconds until a `locked` request may be retried; also sent as the `Retry-After` header.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "nullable": true
+          },
+          "status": {
+            "type": "integer",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "type",
+          "title",
+          "status",
+          "code",
+          "detail"
+        ]
+      },
+      "ProblemCode": {
+        "description": "Closed, machine-readable error codes embedded in RFC 9457 [`Problem`] responses.",
+        "type": "string",
+        "enum": [
+          "invalid_request",
+          "forbidden_origin",
+          "not_found",
+          "method_not_allowed",
+          "no_active_source",
+          "source_unavailable",
+          "unsupported_capability",
+          "conflict",
+          "adapter_failed",
+          "internal_error",
+          "unauthorized",
+          "wrong_pin",
+          "apply_failed",
+          "locked",
+          "wifi_unavailable",
+          "wifi_wrong_password",
+          "wifi_connect_failed",
+          "output_unavailable"
+        ]
+      },
+      "SavedNetworkView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The `NetworkManager` connection UUID.",
+            "type": "string"
+          },
+          "ssid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ssid"
+        ]
+      },
+      "SelectOutputRequest": {
+        "description": "Request body for `PUT /api/settings/audio`.",
+        "type": "object",
+        "properties": {
+          "output": {
+            "description": "The Output's `id`, as listed by `GET /api/settings/audio`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ]
+      },
+      "SelectSourceRequest": {
+        "description": "Request body for `PUT /api/player/source`.",
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/SourceId"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "ServerInfo": {
+        "description": "Static appliance runtime metadata (`GET /api/info` and WebSocket `hello` event).",
+        "type": "object",
+        "properties": {
+          "mock_mode": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mock_mode"
+        ]
+      },
+      "ServiceView": {
+        "description": "One systemd unit of Cantina.",
+        "type": "object",
+        "properties": {
+          "cpu_percent": {
+            "description": "Share of all cores the unit uses, 0 to 100, over the same window as `CpuView.usage_percent`.",
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "memory_bytes": {
+            "description": "Proportional set size summed over the unit's processes: shared pages are split between\n the processes that map them. `null` when a process of the unit cannot be read.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "unit": {
+            "description": "The unit name without `.service`, such as `shairport-sync`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cpu_percent",
+          "memory_bytes",
+          "unit"
+        ]
+      },
+      "SetPinRequest": {
+        "description": "Request body for `PUT /api/settings/pin`.",
+        "type": "object",
+        "properties": {
+          "current_pin": {
+            "description": "The PIN in use. Required once a PIN exists; ignored for the first PIN.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pin": {
+            "description": "The new PIN, 4 to 8 digits.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ]
+      },
+      "SettingsPatch": {
+        "description": "Body of `PATCH /api/settings`: only the fields to change.",
+        "type": "object",
+        "properties": {
+          "device_name": {
+            "description": "1 to 50 letters, digits, spaces, `.`, `_` or `-`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SettingsSessionView": {
+        "description": "Payload of `GET /api/settings/session`.",
+        "type": "object",
+        "properties": {
+          "locked_until": {
+            "description": "Unix seconds when the wrong-PIN lock-out ends; null when settings are not locked.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "logged_in": {
+            "type": "boolean"
+          },
+          "pin_set": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pin_set",
+          "logged_in"
+        ]
+      },
+      "SettingsView": {
+        "description": "Payload of `GET /api/settings`, read from `settings.env`.",
+        "type": "object",
+        "properties": {
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "device_name"
+        ]
+      },
+      "SourceCapabilities": {
+        "description": "Transport capabilities reported by a source adapter.",
+        "type": "object",
+        "properties": {
+          "can_next": {
+            "type": "boolean"
+          },
+          "can_play_pause": {
+            "type": "boolean"
+          },
+          "can_previous": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_play_pause",
+          "can_next",
+          "can_previous"
+        ]
+      },
+      "SourceId": {
+        "description": "Supported receiver audio sources.",
+        "type": "string",
+        "enum": [
+          "airplay"
+        ]
+      },
+      "SourceStatus": {
+        "description": "Per-source availability, playback state, and capabilities.",
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/SourceCapabilities"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PlaybackState"
+          }
+        },
+        "required": [
+          "available",
+          "state",
+          "capabilities"
+        ]
+      },
+      "SourcesView": {
+        "description": "Wire projection of per-source status keyed explicitly by each known [`SourceId`].",
+        "type": "object",
+        "properties": {
+          "airplay": {
+            "$ref": "#/components/schemas/SourceStatus"
+          }
+        },
+        "required": [
+          "airplay"
+        ]
+      },
+      "TrackView": {
+        "description": "Wire projection of active track metadata with HTTP artwork URL resolved at the seam.",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "album": {
+            "type": "string"
+          },
+          "artist": {
+            "type": "string"
+          },
+          "artwork_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "position_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "album",
+          "artist",
+          "artwork_url",
+          "duration_ms",
+          "position_ms",
+          "title"
+        ]
+      },
+      "TransportAccepted": {
+        "description": "Payload inside `202 Accepted` response for `POST /api/player/transport`.",
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/TransportAction"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceId"
+          }
+        },
+        "required": [
+          "source",
+          "action"
+        ]
+      },
+      "TransportAction": {
+        "description": "Transport control action dispatched to the currently active source.",
+        "type": "string",
+        "enum": [
+          "play_pause",
+          "play",
+          "pause",
+          "next",
+          "previous"
+        ]
+      },
+      "TransportRequest": {
+        "description": "Request body for `POST /api/player/transport`.",
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/TransportAction"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "VolumeLevel": {
+        "description": "Master output loudness percentage (0..=100).",
+        "type": "integer",
+        "maximum": 100,
+        "minimum": 0
+      },
+      "VolumePatch": {
+        "description": "Partial update to master volume and/or mute state (`PATCH /api/player/volume`).",
+        "type": "object",
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "muted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "VolumeState": {
+        "description": "Unified `PipeWire` / mock master volume state.",
+        "type": "object",
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/VolumeLevel"
+          },
+          "muted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "level",
+          "muted"
+        ]
+      },
+      "WifiConnectRequest": {
+        "description": "Request body for `POST /api/settings/wifi/connect`.",
+        "type": "object",
+        "properties": {
+          "password": {
+            "description": "8 to 63 printable ASCII characters, or 64 hex digits. Needed for a secured network that is\n not saved; ignored for a saved one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ssid": {
+            "description": "The network name, 1 to 32 bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ssid"
+        ]
+      },
+      "WifiNetworkView": {
+        "type": "object",
+        "properties": {
+          "in_use": {
+            "type": "boolean"
+          },
+          "saved": {
+            "description": "A saved profile has this name.",
+            "type": "boolean"
+          },
+          "secured": {
+            "type": "boolean"
+          },
+          "signal_percent": {
+            "description": "0 to 100.",
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          },
+          "ssid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "in_use",
+          "saved",
+          "secured",
+          "signal_percent",
+          "ssid"
+        ]
+      },
+      "WifiSavedPath": {
+        "description": "Path parameter for `DELETE /api/settings/wifi/saved/{id}`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The `NetworkManager` connection UUID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "WifiView": {
+        "description": "Payload of `GET /api/settings/wifi`.",
+        "type": "object",
+        "properties": {
+          "current": {
+            "description": "The network `wlan0` is on, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "lan_connected": {
+            "description": "Whether `eth0` is connected.",
+            "type": "boolean"
+          },
+          "networks": {
+            "description": "Nearby networks, strongest first, one per name.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WifiNetworkView"
+            }
+          },
+          "present": {
+            "description": "`false` when `wlan0` does not exist; the lists are then empty.",
+            "type": "boolean"
+          },
+          "saved": {
+            "description": "Wi-Fi profiles `NetworkManager` has saved.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedNetworkView"
+            }
+          }
+        },
+        "required": [
+          "current",
+          "hostname",
+          "lan_connected",
+          "networks",
+          "present",
+          "saved"
+        ]
+      },
+      "WsEvent": {
+        "title": "WsEvent",
+        "description": "Versioned WebSocket event frame pushed from server to clients on `/api/ws`.",
+        "oneOf": [
+          {
+            "description": "Sent once immediately upon WebSocket connection with static [`ServerInfo`].",
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ServerInfo"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "hello"
+                ]
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "version",
+              "data"
+            ]
+          },
+          {
+            "description": "Sent immediately after `hello` and on every canonical [`PlayerState`] change.",
+            "type": "object",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PlayerStateView"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "state"
+                ]
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "version",
+              "data"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "system",
+      "description": "Static server runtime metadata and schema discovery"
+    },
+    {
+      "name": "player",
+      "description": "Canonical player state, master volume, source selection, and transport"
+    },
+    {
+      "name": "artwork",
+      "description": "Proxied track cover art bytes"
+    },
+    {
+      "name": "settings",
+      "description": "PIN-protected appliance settings and sessions"
+    }
+  ]
+}

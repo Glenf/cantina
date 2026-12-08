@@ -1,0 +1,58 @@
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
+
+/// Boxed future helper for object-safe async source adapters.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Normalized events emitted by any receiver adapter to the single Coordinator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceEvent {
+    /// Daemon health or transport capability update.
+    AvailabilityChanged {
+        source: SourceId,
+        available: bool,
+        capabilities: SourceCapabilities,
+    },
+    /// Playback state transition (`Stopped` / `Paused` / `Playing`).
+    PlaybackChanged {
+        source: SourceId,
+        state: PlaybackState,
+    },
+    /// Track metadata update (including local artwork proxy URL if available).
+    MetadataChanged {
+        source: SourceId,
+        track: Option<TrackMetadata>,
+    },
+    /// Sender-side volume slider position. `initial` marks the first report of a sender session,
+    /// which Cantina answers by pushing its own level instead of adopting the sender's.
+    VolumeChanged {
+        source: SourceId,
+        level: VolumeLevel,
+        initial: bool,
+    },
+}
+
+/// Commands dispatched by the Coordinator down to a specific receiver adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceCommand {
+    Play,
+    Pause,
+    PlayPause,
+    Next,
+    Previous,
+    /// Called during automatic handoff when another source takes over playback.
+    PauseOrDrop,
+    /// Moves the sender's volume slider to Cantina's master level (no-op where unsupported).
+    SetVolume(VolumeLevel),
+}
+
+/// Uniform boundary implemented by `AirPlay` and Mock adapters.
+pub trait SourceAdapter: Send + Sync + std::fmt::Debug {
+    /// Identifier of the source owned by this adapter.
+    fn id(&self) -> SourceId;
+
+    /// Dispatches a control command to the underlying receiver daemon.
+    fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>>;
+}

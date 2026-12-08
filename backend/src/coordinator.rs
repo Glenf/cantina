@@ -1,0 +1,1182 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
+use tracing::{info, warn};
+
+use crate::artwork::ArtworkStore;
+use crate::model::{
+    PlaybackState, PlayerState, SourceId, TrackMetadata, TransportAction, VolumeLevel, VolumePatch,
+    VolumeState,
+};
+use crate::output::{AudioOutput, OutputView, SelectError};
+use crate::source::{SourceAdapter, SourceCommand, SourceEvent};
+
+/// Error returned when a user operation cannot be fulfilled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    EmptyVolumePatch,
+    NoActiveSource,
+    SourceUnavailable(SourceId),
+    UnsupportedCapability(&'static str),
+    AdapterFailed(String),
+    /// No Output has that id.
+    OutputNotFound,
+    /// The Output is known but not connected.
+    OutputUnavailable,
+    CoordinatorClosed,
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyVolumePatch => {
+                f.write_str("volume patch must specify at least one of 'level' or 'muted'")
+            }
+            Self::NoActiveSource => f.write_str("no active audio source"),
+            Self::SourceUnavailable(source) => write!(f, "source '{source}' is unavailable"),
+            Self::UnsupportedCapability(cap) => {
+                write!(f, "active source does not support '{cap}'")
+            }
+            Self::AdapterFailed(msg) => write!(f, "adapter error: {msg}"),
+            Self::OutputNotFound => f.write_str("no audio output has that id"),
+            Self::OutputUnavailable => f.write_str("that audio output is not connected"),
+            Self::CoordinatorClosed => f.write_str("coordinator task is not running"),
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
+
+enum CoordinatorRequest {
+    PatchVolume {
+        patch: VolumePatch,
+        reply: oneshot::Sender<Result<VolumeState, CommandError>>,
+    },
+    SelectSource {
+        source: SourceId,
+        reply: oneshot::Sender<Result<PlayerState, CommandError>>,
+    },
+    Transport {
+        action: TransportAction,
+        reply: oneshot::Sender<Result<SourceId, CommandError>>,
+    },
+    SelectOutput {
+        id: String,
+        reply: oneshot::Sender<Result<Vec<OutputView>, CommandError>>,
+    },
+}
+
+/// Cheap-to-clone handle used by the HTTP/WS module and adapters to talk to the Coordinator.
+#[derive(Debug, Clone)]
+pub struct AppHandle {
+    state_rx: watch::Receiver<PlayerState>,
+    request_tx: mpsc::Sender<CoordinatorRequest>,
+    event_tx: mpsc::Sender<SourceEvent>,
+    artwork: ArtworkStore,
+}
+
+impl AppHandle {
+    /// Returns the latest canonical player state snapshot.
+    #[must_use]
+    pub fn snapshot(&self) -> PlayerState {
+        self.state_rx.borrow().clone()
+    }
+
+    /// Subscribes to live player state updates for a WebSocket client.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<PlayerState> {
+        self.state_rx.clone()
+    }
+
+    /// Returns a clone of the source-event sender for receiver adapters.
+    #[must_use]
+    pub fn event_sender(&self) -> mpsc::Sender<SourceEvent> {
+        self.event_tx.clone()
+    }
+
+    /// Returns the shared artwork store.
+    #[must_use]
+    pub const fn artwork(&self) -> &ArtworkStore {
+        &self.artwork
+    }
+
+    /// Applies a volume and/or mute patch (`level` first, then explicit `muted`) and returns
+    /// the updated master [`VolumeState`].
+    pub async fn patch_volume(&self, patch: VolumePatch) -> Result<VolumeState, CommandError> {
+        if patch.is_empty() {
+            return Err(CommandError::EmptyVolumePatch);
+        }
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::PatchVolume {
+                patch,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+
+    /// Selects an available source as active, drops/pauses the previous source, and returns
+    /// the updated [`PlayerState`].
+    pub async fn select_source(&self, source: SourceId) -> Result<PlayerState, CommandError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::SelectSource {
+                source,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+
+    /// Switches to the connected Output `id`, publishes that Output's own volume in the
+    /// [`PlayerState`], and returns the Outputs as they are afterwards.
+    pub async fn select_output(&self, id: String) -> Result<Vec<OutputView>, CommandError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::SelectOutput {
+                id,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+
+    /// Dispatches a transport action to the currently active source and returns the [`SourceId`]
+    /// that accepted the action.
+    pub async fn send_transport(&self, action: TransportAction) -> Result<SourceId, CommandError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::Transport {
+                action,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+}
+
+/// Spawns the single-owner Coordinator task using the provided event channel and shutdown signal.
+#[must_use]
+pub fn spawn_coordinator(
+    adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>>,
+    output: Arc<dyn AudioOutput>,
+    artwork: ArtworkStore,
+    initial_volume: VolumeState,
+    event_channel: (mpsc::Sender<SourceEvent>, mpsc::Receiver<SourceEvent>),
+    shutdown: watch::Receiver<bool>,
+) -> AppHandle {
+    let initial_state = PlayerState::initial(initial_volume);
+    let (state_tx, state_rx) = watch::channel(initial_state.clone());
+    let (request_tx, request_rx) = mpsc::channel(64);
+    let (event_tx, event_rx) = event_channel;
+
+    let adapter_locks = adapters
+        .keys()
+        .copied()
+        .map(|id| (id, Arc::new(Mutex::new(()))))
+        .collect();
+
+    let output_changes = output.outside_changes(shutdown.clone());
+    let coordinator = Coordinator {
+        state: initial_state,
+        tracks: BTreeMap::new(),
+        adapters,
+        adapter_locks,
+        handoff_gen: Arc::new(AtomicU64::new(0)),
+        output,
+        state_tx,
+        state_rx: state_rx.clone(),
+        request_rx,
+        event_rx,
+        output_changes,
+        shutdown,
+    };
+
+    tokio::spawn(coordinator.run());
+
+    AppHandle {
+        state_rx,
+        request_tx,
+        event_tx,
+        artwork,
+    }
+}
+
+struct Coordinator {
+    state: PlayerState,
+    tracks: BTreeMap<SourceId, TrackMetadata>,
+    adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>>,
+    adapter_locks: BTreeMap<SourceId, Arc<Mutex<()>>>,
+    handoff_gen: Arc<AtomicU64>,
+    output: Arc<dyn AudioOutput>,
+    state_tx: watch::Sender<PlayerState>,
+    state_rx: watch::Receiver<PlayerState>,
+    request_rx: mpsc::Receiver<CoordinatorRequest>,
+    event_rx: mpsc::Receiver<SourceEvent>,
+    output_changes: mpsc::UnboundedReceiver<()>,
+    shutdown: watch::Receiver<bool>,
+}
+
+impl Coordinator {
+    async fn run(mut self) {
+        loop {
+            if *self.shutdown.borrow() {
+                break;
+            }
+            tokio::select! {
+                changed = self.shutdown.changed() => {
+                    if changed.is_err() || *self.shutdown.borrow() {
+                        break;
+                    }
+                }
+                Some(event) = self.event_rx.recv() => {
+                    self.handle_event(event).await;
+                }
+                Some(request) = self.request_rx.recv() => {
+                    self.handle_request(request).await;
+                }
+                Some(()) = self.output_changes.recv() => {
+                    self.refresh_volume().await;
+                }
+                else => break,
+            }
+        }
+    }
+
+    fn publish(&self) {
+        let _ = self.state_tx.send(self.state.clone());
+    }
+
+    fn bump_handoff_generation(&self) -> u64 {
+        self.handoff_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn dispatch_pause_or_drop(&self, source: SourceId, expected_gen: u64) {
+        let Some(adapter) = self.adapters.get(&source).cloned() else {
+            return;
+        };
+        let Some(lock) = self.adapter_locks.get(&source).cloned() else {
+            return;
+        };
+        let handoff_gen = Arc::clone(&self.handoff_gen);
+        let state_rx = self.state_rx.clone();
+
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            // Skip stale handoff drops if another switch occurred or this source resumed.
+            if handoff_gen.load(Ordering::Acquire) != expected_gen
+                || state_rx.borrow().active_source == Some(source)
+            {
+                return;
+            }
+            if let Err(err) = adapter.send_command(SourceCommand::PauseOrDrop).await {
+                warn!(%source, error = %err, "failed to pause/drop previous source on handoff");
+            }
+        });
+    }
+
+    /// Moves `source`'s own volume slider without blocking the loop; senders may ignore it.
+    fn dispatch_set_volume(&self, source: SourceId, level: VolumeLevel) {
+        let Some(adapter) = self.adapters.get(&source).cloned() else {
+            return;
+        };
+        let Some(lock) = self.adapter_locks.get(&source).cloned() else {
+            return;
+        };
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            if let Err(err) = adapter.send_command(SourceCommand::SetVolume(level)).await {
+                warn!(%source, error = %err, "failed to push volume to source");
+            }
+        });
+    }
+
+    async fn handle_event(&mut self, event: SourceEvent) {
+        match event {
+            SourceEvent::AvailabilityChanged {
+                source,
+                available,
+                capabilities,
+            } => {
+                if let Some(entry) = self.state.sources.get_mut(&source) {
+                    entry.available = available;
+                    entry.capabilities = capabilities;
+                    if !available {
+                        entry.state = PlaybackState::Stopped;
+                    }
+                }
+                if !available {
+                    self.tracks.remove(&source);
+                    if self.state.active_source == Some(source) {
+                        self.bump_handoff_generation();
+                        self.state.active_source = None;
+                        self.state.playback = PlaybackState::Stopped;
+                        self.state.track = None;
+                    }
+                }
+                self.publish();
+            }
+            SourceEvent::PlaybackChanged { source, state } => {
+                if let Some(entry) = self.state.sources.get_mut(&source) {
+                    entry.state = state;
+                }
+
+                if state == PlaybackState::Playing {
+                    let previous = self.state.active_source;
+                    if previous != Some(source) {
+                        info!(from = ?previous, to = %source, "automatic source handoff");
+                        let generation = self.bump_handoff_generation();
+                        self.state.active_source = Some(source);
+                        self.state.track = self.tracks.get(&source).cloned();
+                        if let Some(prev) = previous {
+                            if let Some(prev_entry) = self.state.sources.get_mut(&prev) {
+                                prev_entry.state = PlaybackState::Paused;
+                            }
+                            self.state.playback = PlaybackState::Playing;
+                            self.publish();
+                            self.dispatch_pause_or_drop(prev, generation);
+                            return;
+                        }
+                    }
+                    self.state.playback = PlaybackState::Playing;
+                } else if self.state.active_source == Some(source) {
+                    self.state.playback = state;
+                    if state == PlaybackState::Stopped {
+                        self.tracks.remove(&source);
+                        self.state.track = None;
+                    }
+                }
+
+                self.publish();
+            }
+            SourceEvent::MetadataChanged { source, track } => {
+                match track {
+                    Some(meta) => {
+                        self.tracks.insert(source, meta);
+                    }
+                    None => {
+                        self.tracks.remove(&source);
+                    }
+                }
+                if self.state.active_source == Some(source) {
+                    self.state.track = self.tracks.get(&source).cloned();
+                }
+                self.publish();
+            }
+            SourceEvent::VolumeChanged {
+                source,
+                level,
+                initial,
+            } => {
+                if initial {
+                    // Cantina keeps its level on connect; the sender's slider follows it. Not gated
+                    // on the active source: a session's first report can precede its `Playing`.
+                    self.dispatch_set_volume(source, self.state.volume.level);
+                } else if self.state.active_source == Some(source)
+                    && level != self.state.volume.level
+                {
+                    // Never pushed back: the sender already shows this level.
+                    match self.output.set_volume(level).await {
+                        Ok(updated) => {
+                            self.state.volume = updated;
+                            self.publish();
+                        }
+                        Err(err) => warn!(%source, error = %err, "failed to apply source volume"),
+                    }
+                }
+            }
+        }
+    }
+
+    async fn handle_request(&mut self, request: CoordinatorRequest) {
+        match request {
+            CoordinatorRequest::PatchVolume { patch, reply } => {
+                let result = self.apply_volume_patch(patch).await;
+                let _ = reply.send(result);
+            }
+            CoordinatorRequest::SelectSource { source, reply } => {
+                let result = self.apply_select_source(source);
+                let _ = reply.send(result);
+            }
+            CoordinatorRequest::Transport { action, reply } => {
+                let result = self.dispatch_transport(action).await;
+                let _ = reply.send(result);
+            }
+            CoordinatorRequest::SelectOutput { id, reply } => {
+                let result = self.apply_select_output(&id).await;
+                let _ = reply.send(result);
+            }
+        }
+    }
+
+    async fn apply_volume_patch(
+        &mut self,
+        patch: VolumePatch,
+    ) -> Result<VolumeState, CommandError> {
+        if patch.is_empty() {
+            return Err(CommandError::EmptyVolumePatch);
+        }
+
+        if let Some(level) = patch.level {
+            self.state.volume = self
+                .output
+                .set_volume(level)
+                .await
+                .map_err(CommandError::AdapterFailed)?;
+            if let Some(active) = self.state.active_source {
+                self.dispatch_set_volume(active, self.state.volume.level);
+            }
+        }
+
+        if let Some(muted) = patch.muted {
+            match self.output.set_mute(muted).await {
+                Ok(updated) => self.state.volume = updated,
+                Err(err) => {
+                    if patch.level.is_some() {
+                        // Hardware volume already changed; publish partial state before returning error.
+                        self.publish();
+                    }
+                    return Err(CommandError::AdapterFailed(err));
+                }
+            }
+        }
+
+        self.publish();
+        Ok(self.state.volume)
+    }
+
+    /// Takes `volume` as the master volume: stores it, pushes it to the active Source and
+    /// publishes. Callers decide whether an unchanged level is worth publishing.
+    fn adopt_volume(&mut self, volume: VolumeState) {
+        self.state.volume = volume;
+        if let Some(active) = self.state.active_source {
+            self.dispatch_set_volume(active, volume.level);
+        }
+        self.publish();
+    }
+
+    /// The Output changed without us: show the new Output's own level, if it differs.
+    async fn refresh_volume(&mut self) {
+        match self.output.get_volume().await {
+            Ok(volume) if volume != self.state.volume => self.adopt_volume(volume),
+            Ok(_) => {}
+            Err(err) => warn!(error = %err, "volume read after an Output change failed"),
+        }
+    }
+
+    async fn apply_select_output(&mut self, id: &str) -> Result<Vec<OutputView>, CommandError> {
+        self.output
+            .select_output(id)
+            .await
+            .map_err(|err| match err {
+                SelectError::NotFound => CommandError::OutputNotFound,
+                SelectError::Unavailable => CommandError::OutputUnavailable,
+                SelectError::Failed(msg) => CommandError::AdapterFailed(msg),
+            })?;
+        // Each Output remembers its own level, so the one in Player State is the old Output's.
+        let volume = self
+            .output
+            .get_volume()
+            .await
+            .map_err(CommandError::AdapterFailed)?;
+        self.adopt_volume(volume);
+        self.output
+            .list_outputs()
+            .await
+            .map_err(CommandError::AdapterFailed)
+    }
+
+    fn apply_select_source(&mut self, source: SourceId) -> Result<PlayerState, CommandError> {
+        let status = self
+            .state
+            .sources
+            .get(&source)
+            .cloned()
+            .ok_or(CommandError::SourceUnavailable(source))?;
+        if !status.available {
+            return Err(CommandError::SourceUnavailable(source));
+        }
+
+        let previous = self.state.active_source;
+        let generation = self.bump_handoff_generation();
+        self.state.active_source = Some(source);
+        self.state.playback = status.state;
+        self.state.track = self.tracks.get(&source).cloned();
+        self.publish();
+
+        if let Some(prev) = previous
+            && prev != source
+        {
+            self.dispatch_pause_or_drop(prev, generation);
+        }
+        Ok(self.state.clone())
+    }
+
+    async fn dispatch_transport(&self, action: TransportAction) -> Result<SourceId, CommandError> {
+        let source_command = match action {
+            TransportAction::PlayPause => SourceCommand::PlayPause,
+            TransportAction::Play => SourceCommand::Play,
+            TransportAction::Pause => SourceCommand::Pause,
+            TransportAction::Next => SourceCommand::Next,
+            TransportAction::Previous => SourceCommand::Previous,
+        };
+
+        let active = self
+            .state
+            .active_source
+            .ok_or(CommandError::NoActiveSource)?;
+        let status = self
+            .state
+            .sources
+            .get(&active)
+            .ok_or(CommandError::SourceUnavailable(active))?;
+
+        if !status.available {
+            return Err(CommandError::SourceUnavailable(active));
+        }
+
+        let missing_capability = match source_command {
+            SourceCommand::Play | SourceCommand::Pause | SourceCommand::PlayPause => {
+                (!status.capabilities.can_play_pause).then_some("play_pause")
+            }
+            SourceCommand::Next => (!status.capabilities.can_next).then_some("next"),
+            SourceCommand::Previous => (!status.capabilities.can_previous).then_some("previous"),
+            SourceCommand::PauseOrDrop | SourceCommand::SetVolume(_) => None,
+        };
+
+        if let Some(cap_name) = missing_capability {
+            return Err(CommandError::UnsupportedCapability(cap_name));
+        }
+
+        let adapter = self
+            .adapters
+            .get(&active)
+            .cloned()
+            .ok_or(CommandError::SourceUnavailable(active))?;
+        let lock = self
+            .adapter_locks
+            .get(&active)
+            .cloned()
+            .ok_or(CommandError::SourceUnavailable(active))?;
+
+        let _guard = lock.lock().await;
+        adapter
+            .send_command(source_command)
+            .await
+            .map_err(CommandError::AdapterFailed)?;
+
+        Ok(active)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex as StdMutex;
+    use std::time::Duration;
+
+    use tokio::sync::Notify;
+
+    use super::*;
+    use crate::model::SourceCapabilities;
+    use crate::output::MockOutput;
+    use crate::source::BoxFuture;
+
+    #[derive(Debug)]
+    struct RecordingAdapter {
+        id: SourceId,
+        received: Arc<StdMutex<Vec<SourceCommand>>>,
+        notified: Arc<Notify>,
+    }
+
+    impl RecordingAdapter {
+        fn new(id: SourceId) -> (Arc<Self>, Arc<StdMutex<Vec<SourceCommand>>>, Arc<Notify>) {
+            let received = Arc::new(StdMutex::new(Vec::new()));
+            let notified = Arc::new(Notify::new());
+            let adapter = Arc::new(Self {
+                id,
+                received: Arc::clone(&received),
+                notified: Arc::clone(&notified),
+            });
+            (adapter, received, notified)
+        }
+    }
+
+    impl SourceAdapter for RecordingAdapter {
+        fn id(&self) -> SourceId {
+            self.id
+        }
+
+        fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
+            Box::pin(async move {
+                self.received.lock().unwrap().push(command);
+                self.notified.notify_waiters();
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn volume_patch_applies_level_before_explicit_mute_and_rejects_empty() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(MockOutput::default()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(16),
+            shutdown_rx,
+        );
+
+        assert_eq!(
+            handle.patch_volume(VolumePatch::default()).await,
+            Err(CommandError::EmptyVolumePatch)
+        );
+
+        // Applying level > 0 auto-unmutes inside MockOutput, so explicit muted: true must win.
+        let updated = handle
+            .patch_volume(VolumePatch {
+                level: Some(VolumeLevel::new(40).unwrap()),
+                muted: Some(true),
+            })
+            .await
+            .unwrap();
+        assert_eq!(updated.level.get(), 40);
+        assert!(updated.muted);
+        assert_eq!(handle.snapshot().volume, updated);
+    }
+
+    #[derive(Debug)]
+    struct FailingMuteVolume {
+        inner: MockOutput,
+    }
+
+    impl AudioOutput for FailingMuteVolume {
+        fn get_volume(&self) -> BoxFuture<'_, Result<VolumeState, String>> {
+            self.inner.get_volume()
+        }
+
+        fn set_volume(&self, level: VolumeLevel) -> BoxFuture<'_, Result<VolumeState, String>> {
+            self.inner.set_volume(level)
+        }
+
+        fn set_mute(&self, _muted: bool) -> BoxFuture<'_, Result<VolumeState, String>> {
+            Box::pin(async { Err("wpctl set-mute failed".to_owned()) })
+        }
+
+        fn list_outputs(&self) -> BoxFuture<'_, Result<Vec<OutputView>, String>> {
+            self.inner.list_outputs()
+        }
+
+        fn select_output<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), SelectError>> {
+            self.inner.select_output(id)
+        }
+
+        fn outside_changes(&self, shutdown: watch::Receiver<bool>) -> mpsc::UnboundedReceiver<()> {
+            self.inner.outside_changes(shutdown)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_output_change_outside_cantina_updates_the_volume_once() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let jack = VolumeState {
+            level: VolumeLevel::clamped(25),
+            muted: false,
+        };
+        let output = MockOutput::new(jack);
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(output.clone()),
+            ArtworkStore::new(),
+            jack,
+            mpsc::channel(16),
+            shutdown_rx,
+        );
+        let mut rx = handle.subscribe();
+
+        output.change_outside(true);
+        tokio::time::timeout(Duration::from_secs(2), rx.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(rx.borrow_and_update().volume.level.get(), 40);
+
+        // The watcher echoing a switch Cantina made itself changes nothing a second time.
+        handle.select_output("mock-jack".to_owned()).await.unwrap();
+        assert_eq!(rx.borrow_and_update().volume, jack);
+        output.change_outside(false);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!rx.has_changed().unwrap());
+        assert_eq!(handle.snapshot().volume, jack);
+    }
+
+    #[tokio::test]
+    async fn selecting_an_output_publishes_that_outputs_own_volume() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let jack = VolumeState {
+            level: VolumeLevel::clamped(25),
+            muted: false,
+        };
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(MockOutput::new(jack)),
+            ArtworkStore::new(),
+            jack,
+            mpsc::channel(16),
+            shutdown_rx,
+        );
+        let mut rx = handle.subscribe();
+
+        let outputs = handle.select_output("mock-hdmi".to_owned()).await.unwrap();
+        assert_eq!(outputs.iter().find(|o| o.active).unwrap().id, "mock-hdmi");
+        assert_ne!(handle.snapshot().volume.level, jack.level);
+        let hdmi_level = handle.snapshot().volume.level;
+        rx.changed().await.unwrap();
+        assert_eq!(rx.borrow().volume.level, hdmi_level);
+
+        handle.select_output("mock-jack".to_owned()).await.unwrap();
+        assert_eq!(handle.snapshot().volume, jack);
+    }
+
+    #[tokio::test]
+    async fn selecting_an_unknown_output_changes_nothing() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let output = MockOutput::default();
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(output.clone()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(16),
+            shutdown_rx,
+        );
+
+        let err = handle.select_output("nope".to_owned()).await.unwrap_err();
+        assert_eq!(err, CommandError::OutputNotFound);
+        assert_eq!(handle.snapshot().volume, VolumeState::default());
+        let outputs = output.list_outputs().await.unwrap();
+        assert_eq!(outputs.iter().find(|o| o.active).unwrap().id, "mock-jack");
+    }
+
+    #[tokio::test]
+    async fn volume_patch_commits_and_publishes_level_when_subsequent_mute_fails() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(FailingMuteVolume {
+                inner: MockOutput::default(),
+            }),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(16),
+            shutdown_rx,
+        );
+        let mut rx = handle.subscribe();
+
+        let err = handle
+            .patch_volume(VolumePatch {
+                level: Some(VolumeLevel::new(72).unwrap()),
+                muted: Some(true),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandError::AdapterFailed(_)));
+
+        rx.changed().await.unwrap();
+        let published = rx.borrow().volume;
+        assert_eq!(published.level.get(), 72);
+        assert!(!published.muted);
+    }
+
+    #[tokio::test]
+    async fn unsupported_transport_capability_returns_error() {
+        let (airplay, airplay_cmds, _) = RecordingAdapter::new(SourceId::Airplay);
+        let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
+        adapters.insert(SourceId::Airplay, airplay);
+
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            adapters,
+            Arc::new(MockOutput::default()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(64),
+            shutdown_rx,
+        );
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+
+        events
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: true,
+                capabilities: SourceCapabilities {
+                    can_play_pause: true,
+                    can_next: false,
+                    can_previous: false,
+                },
+            })
+            .await
+            .unwrap();
+        events
+            .send(SourceEvent::PlaybackChanged {
+                source: SourceId::Airplay,
+                state: PlaybackState::Playing,
+            })
+            .await
+            .unwrap();
+
+        while rx.borrow().active_source != Some(SourceId::Airplay) {
+            rx.changed().await.unwrap();
+        }
+
+        let err = handle
+            .send_transport(TransportAction::Next)
+            .await
+            .unwrap_err();
+        assert_eq!(err, CommandError::UnsupportedCapability("next"));
+        assert!(airplay_cmds.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn offline_active_source_clears_state_and_recovers() {
+        let (airplay, _, _) = RecordingAdapter::new(SourceId::Airplay);
+        let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
+        adapters.insert(SourceId::Airplay, airplay);
+
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            adapters,
+            Arc::new(MockOutput::default()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(64),
+            shutdown_rx,
+        );
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+
+        let caps = SourceCapabilities {
+            can_play_pause: true,
+            can_next: true,
+            can_previous: true,
+        };
+        events
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: true,
+                capabilities: caps,
+            })
+            .await
+            .unwrap();
+        events
+            .send(SourceEvent::PlaybackChanged {
+                source: SourceId::Airplay,
+                state: PlaybackState::Playing,
+            })
+            .await
+            .unwrap();
+
+        while rx.borrow().active_source != Some(SourceId::Airplay) {
+            rx.changed().await.unwrap();
+        }
+
+        events
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: false,
+                capabilities: caps,
+            })
+            .await
+            .unwrap();
+
+        while rx.borrow().active_source.is_some() {
+            rx.changed().await.unwrap();
+        }
+
+        let snapshot = handle.snapshot();
+        assert_eq!(snapshot.playback, PlaybackState::Stopped);
+        assert!(!snapshot.sources.get(&SourceId::Airplay).unwrap().available);
+    }
+
+    #[derive(Debug)]
+    struct FailingAdapter(Arc<Notify>);
+
+    impl SourceAdapter for FailingAdapter {
+        fn id(&self) -> SourceId {
+            SourceId::Airplay
+        }
+
+        fn send_command(&self, _command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
+            self.0.notify_waiters();
+            Box::pin(async { Err("sender ignored push".to_owned()) })
+        }
+    }
+
+    fn level(value: u8) -> VolumeLevel {
+        VolumeLevel::new(value).unwrap()
+    }
+
+    /// Spawns a coordinator with `adapter` as the active, playing `AirPlay` source.
+    async fn spawn_active_airplay(
+        adapter: Arc<dyn SourceAdapter>,
+        volume: VolumeState,
+    ) -> (AppHandle, watch::Receiver<PlayerState>, watch::Sender<bool>) {
+        let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
+        adapters.insert(SourceId::Airplay, adapter);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            adapters,
+            Arc::new(MockOutput::new(volume)),
+            ArtworkStore::new(),
+            volume,
+            mpsc::channel(64),
+            shutdown_rx,
+        );
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+        events
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: true,
+                capabilities: SourceCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        events
+            .send(SourceEvent::PlaybackChanged {
+                source: SourceId::Airplay,
+                state: PlaybackState::Playing,
+            })
+            .await
+            .unwrap();
+        while rx.borrow_and_update().active_source != Some(SourceId::Airplay) {
+            rx.changed().await.unwrap();
+        }
+        (handle, rx, shutdown_tx)
+    }
+
+    /// Sends `event` followed by a no-op event (the availability `spawn_active_airplay` already
+    /// reported) and waits until the coordinator has handled both.
+    async fn send_and_settle(
+        handle: &AppHandle,
+        rx: &mut watch::Receiver<PlayerState>,
+        event: SourceEvent,
+    ) {
+        let events = handle.event_sender();
+        events.send(event).await.unwrap();
+        rx.borrow_and_update();
+        events
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: true,
+                capabilities: SourceCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        rx.changed().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn volume_report_from_inactive_source_is_ignored() {
+        let (airplay, cmds, _) = RecordingAdapter::new(SourceId::Airplay);
+        let (handle, mut rx, _shutdown) =
+            spawn_active_airplay(airplay, VolumeState::default()).await;
+        // Going offline clears the active source; the settle event brings AirPlay back inactive.
+        handle
+            .event_sender()
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: false,
+                capabilities: SourceCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        while rx.borrow_and_update().active_source.is_some() {
+            rx.changed().await.unwrap();
+        }
+
+        send_and_settle(
+            &handle,
+            &mut rx,
+            SourceEvent::VolumeChanged {
+                source: SourceId::Airplay,
+                level: level(20),
+                initial: false,
+            },
+        )
+        .await;
+
+        assert_eq!(handle.snapshot().volume, VolumeState::default());
+        assert!(cmds.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn initial_volume_report_keeps_level_and_pushes_it_to_sender() {
+        let (airplay, cmds, notify) = RecordingAdapter::new(SourceId::Airplay);
+        let (handle, mut rx, _shutdown) =
+            spawn_active_airplay(airplay, VolumeState::default()).await;
+
+        let pushed = notify.notified();
+        send_and_settle(
+            &handle,
+            &mut rx,
+            SourceEvent::VolumeChanged {
+                source: SourceId::Airplay,
+                level: level(20),
+                initial: true,
+            },
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(1), pushed)
+            .await
+            .unwrap();
+
+        assert_eq!(handle.snapshot().volume.level, VolumeLevel::DEFAULT);
+        assert_eq!(
+            *cmds.lock().unwrap(),
+            vec![SourceCommand::SetVolume(VolumeLevel::DEFAULT)]
+        );
+    }
+
+    #[tokio::test]
+    async fn sender_volume_change_applies_without_push_back_and_equal_level_is_noop() {
+        let (airplay, cmds, notify) = RecordingAdapter::new(SourceId::Airplay);
+        let muted = VolumeState {
+            level: VolumeLevel::DEFAULT,
+            muted: true,
+        };
+        let (handle, mut rx, _shutdown) = spawn_active_airplay(airplay, muted).await;
+
+        // MockOutput unmutes on any set_volume, so staying muted proves no write.
+        send_and_settle(
+            &handle,
+            &mut rx,
+            SourceEvent::VolumeChanged {
+                source: SourceId::Airplay,
+                level: VolumeLevel::DEFAULT,
+                initial: false,
+            },
+        )
+        .await;
+        assert_eq!(handle.snapshot().volume, muted);
+
+        send_and_settle(
+            &handle,
+            &mut rx,
+            SourceEvent::VolumeChanged {
+                source: SourceId::Airplay,
+                level: level(30),
+                initial: false,
+            },
+        )
+        .await;
+        assert_eq!(handle.snapshot().volume.level, level(30));
+
+        // A later web change is the only push, so the sender's 30 was never echoed back.
+        let pushed = notify.notified();
+        handle
+            .patch_volume(VolumePatch {
+                level: Some(level(40)),
+                muted: None,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), pushed)
+            .await
+            .unwrap();
+        assert_eq!(
+            *cmds.lock().unwrap(),
+            vec![SourceCommand::SetVolume(level(40))]
+        );
+    }
+
+    #[tokio::test]
+    async fn web_level_patch_pushes_to_active_source_and_mute_only_patch_does_not() {
+        let (airplay, cmds, notify) = RecordingAdapter::new(SourceId::Airplay);
+        let (handle, _rx, _shutdown) = spawn_active_airplay(airplay, VolumeState::default()).await;
+
+        handle
+            .patch_volume(VolumePatch {
+                level: None,
+                muted: Some(true),
+            })
+            .await
+            .unwrap();
+        let pushed = notify.notified();
+        handle
+            .patch_volume(VolumePatch {
+                level: Some(level(20)),
+                muted: None,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), pushed)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            *cmds.lock().unwrap(),
+            vec![SourceCommand::SetVolume(level(20))]
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_volume_push_does_not_fail_web_patch() {
+        let attempted = Arc::new(Notify::new());
+        let (handle, _rx, _shutdown) = spawn_active_airplay(
+            Arc::new(FailingAdapter(Arc::clone(&attempted))),
+            VolumeState::default(),
+        )
+        .await;
+
+        let pushed = attempted.notified();
+        let updated = handle
+            .patch_volume(VolumePatch {
+                level: Some(level(20)),
+                muted: None,
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), pushed)
+            .await
+            .unwrap();
+
+        assert_eq!(updated.level, level(20));
+    }
+
+    #[tokio::test]
+    async fn shutdown_signal_terminates_coordinator_cleanly() {
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            BTreeMap::new(),
+            Arc::new(MockOutput::default()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            mpsc::channel(8),
+            shutdown_rx,
+        );
+        let mut rx = handle.subscribe();
+        shutdown_tx.send(true).unwrap();
+        assert!(rx.changed().await.is_err());
+    }
+}

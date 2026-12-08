@@ -1,0 +1,19 @@
+/* Cantina Lounge. Light: Tatooine sandstone. Dark: lamp-lit cantina.
+   The default Theme: `:where(:root)` also catches a missing or unknown data-theme. */
+@layer tokens.theme {
+  :where(:root),
+  :root[data-theme='lounge'] {
+    --bg: light-dark(oklch(0.951 0.015 80.7), oklch(0.139 0.009 52.6));
+    --bg-elevated: light-dark(oklch(0.98 0.009 84.6), oklch(0.184 0.013 55.5));
+    --bg-surface: light-dark(oklch(0.922 0.019 80.1), oklch(0.221 0.016 53.7));
+    --bg-glow-top: light-dark(oklch(0.69 0.142 61.3 / 0.16), oklch(0.672 0.148 55.9 / 0.14));
+    --bg-glow-bot: light-dark(oklch(0.594 0.122 56.8 / 0.11), oklch(0.442 0.112 42.9 / 0.12));
+
+    --fg: light-dark(oklch(0.212 0.017 58.5), oklch(0.967 0.014 74.4));
+    --fg-muted: light-dark(oklch(0.473 0.033 65.1), oklch(0.674 0.044 68.2));
+    --fg-dim: light-dark(oklch(0.585 0.037 67), oklch(0.566 0.041 66.8));
+
+    --accent: light-dark(oklch(0.653 0.138 64.1), oklch(0.775 0.134 74.3));
+    --accent-fg: light-dark(oklch(0.987 0.011 76.6), oklch(0.172 0.02 63.4));
+  }
+}

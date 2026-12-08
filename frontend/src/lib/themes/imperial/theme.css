@@ -1,0 +1,32 @@
+/* Imperial. Light: Cloud City ceramic. Dark: obsidian console. */
+@layer tokens.theme {
+  :root[data-theme='imperial'] {
+    --bg: light-dark(oklch(0.954 0.006 255.5), oklch(0.135 0.007 269));
+    --bg-elevated: light-dark(oklch(0.984 0.003 247.9), oklch(0.187 0.015 266.8));
+    --bg-surface: light-dark(oklch(0.938 0.011 256.7), oklch(0.214 0.021 267.7));
+    --bg-glow-top: light-dark(oklch(0.588 0.139 242 / 0.1), oklch(0.771 0.112 222.7 / 0.085));
+    --bg-glow-bot: light-dark(oklch(0.652 0.14 64.9 / 0.08), oklch(0.775 0.134 74.3 / 0.07));
+
+    --fg: light-dark(oklch(0.204 0.02 262), oklch(0.969 0.008 253.9));
+    --fg-muted: light-dark(oklch(0.497 0.032 260.3), oklch(0.67 0.03 258.4));
+    --fg-dim: light-dark(oklch(0.617 0.03 260.3), oklch(0.546 0.033 259.6));
+
+    --accent: light-dark(oklch(0.652 0.14 64.9), oklch(0.775 0.134 74.3));
+    --accent-fg: light-dark(oklch(1 0 0), oklch(0.176 0.013 77.7));
+
+    /* Solid panel seams instead of the shared translucent borders. */
+    --border-subtle: light-dark(oklch(0.877 0.019 258.4), oklch(0.272 0.028 263.9));
+    --border-strong: light-dark(oklch(0.81 0.026 255.6), oklch(0.333 0.034 263.9));
+
+    --shadow-ink: light-dark(oklch(0.226 0.036 260.6), oklch(0 0 0));
+    --shadow-art: 0 23px 41px -9px
+      light-dark(
+        oklch(from var(--shadow-ink) l c h / 0.22),
+        oklch(from var(--shadow-ink) l c h / 0.45)
+      );
+
+    --radius-sm: 2px;
+    --radius-md: 4px;
+    --radius-lg: 6px;
+  }
+}

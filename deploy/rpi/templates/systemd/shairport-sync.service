@@ -1,0 +1,14 @@
+[Unit]
+Description=Shairport Sync AirPlay 2 Receiver
+After=network-online.target pipewire.service wireplumber.service
+Wants=pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/mkdir -p %t/shairport-sync/coverart
+ExecStart=/usr/local/bin/shairport-sync -c /etc/cantina/shairport-sync.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
