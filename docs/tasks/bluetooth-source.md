@@ -60,7 +60,7 @@ Boundaries: includes
 
 No BlueZ, no Linux adapter (T3).
 Closes: 11 (in part: events from a disabled Source are ignored)
-Status: ready
+Status: done (proof: cargo test + clippy, vp check + test; mock-mode /settings/sources rendered Off then On, persisted across restart, 401 without session, disabled cast ignored)
 Blocked by: none
 Waiting on: none
 
