@@ -885,7 +885,7 @@ pub mod tests {
             program("pw-dump", "cat \"$d/dump.json\"\n"),
             program(
                 "pw-metadata",
-                "[ \"$1\" = -m ] && exec sleep 60\necho \"$@\" >> \"$d/calls\"\ncp \"$d/after.json\" \"$d/dump.json\"\n",
+                "[ \"$1\" = -m ] && exec sleep 60\nprintf '%s\\n' \"$*\" >> \"$d/calls\"\ncp \"$d/after.json\" \"$d/dump.json\"\n",
             ),
         );
         (output, dir)
