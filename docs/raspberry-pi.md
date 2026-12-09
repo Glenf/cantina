@@ -72,7 +72,7 @@ Lingering user systemd (`cantina`, UID 1000, group `audio`, `loginctl enable-lin
 | `/etc/cantina/` | `cantina:cantina` | Receiver & app configs: `shairport-sync.conf`, `cantina.env` |
 | `/var/lib/cantina/` | `cantina:cantina` | Persistent state (`settings.env`, `settings-pin`) |
 | `/home/cantina/.config/systemd/user/` | `cantina:cantina` | User units: `shairport-sync`, `cantina` |
-| `/home/cantina/.config/wireplumber/wireplumber.conf.d/` | `cantina:cantina` | Headless WirePlumber override (`50-headless.conf`) |
+| `/home/cantina/.config/wireplumber/wireplumber.conf.d/` | `cantina:cantina` | Headless WirePlumber override (`50-headless.conf`), Bluetooth A2DP sink (`51-bluetooth.conf`) |
 | `/run/user/1000/shairport-sync/coverart` | `cantina:cantina` | RAM-backed (`tmpfs`) AirPlay cover art cache (zero SD card writes) |
 
 ---
@@ -120,10 +120,7 @@ uname -m && cat /etc/os-release
      ```ini
      gpu_mem=16
      ```
-   - *(Optional, Pi 3B)* Disable onboard Bluetooth if unused:
-     ```ini
-     dtoverlay=disable-bt
-     ```
+   - Keep onboard Bluetooth: the Bluetooth Source uses it (see [Bluetooth provisioning](#bluetooth-provisioning)). Do not add `dtoverlay=disable-bt`, and do not use `miniuart-bt` (its lower baud rate is too slow for A2DP).
 2. **Disable Wi-Fi power management (Pi 3B Wi-Fi):**
    Wi-Fi power-save causes AirPlay 2 dropouts and mDNS discovery disappearing. Create `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`:
    ```ini
@@ -207,6 +204,18 @@ speaker-test -c 2 -t wav -l 1
 ```
 
 `setup.sh --base` finds the onboard 3.5 mm (`bcm2835 Headphones`) sink by its card name and saves its node name as `default.configured.audio.sink` with `pw-metadata`, so it stays the Output when HDMI or a USB DAC is attached later; it also unmutes it and sets volume to 65%. Switch the Output by name the same way (`wpctl set-default <id>` is not reliable here: ids change and it fails silently on WirePlumber 0.5.8).
+
+#### Bluetooth provisioning
+
+`setup.sh --base` (or `setup.sh --bluetooth` alone, on an installed Pi) prepares the Pi to be an A2DP sink, but leaves the controller unpowered. Cantina powers it when Bluetooth is switched on in Settings.
+
+- Installs `bluez`, `rfkill` and `libspa-0.2-bluetooth` (PipeWire's BlueZ plugin).
+- Sets `AutoEnable=false` in `/etc/bluetooth/main.conf` (BlueZ reads no drop-ins; the original is kept as `main.conf.orig`), so the controller stays unpowered at boot.
+- Runs `sudo rfkill unblock bluetooth` with `bluetooth.service` stopped, then starts it; systemd-rfkill saves and restores the unblock at every boot. A Pi OS image can ship with Bluetooth soft-blocked, and BlueZ cannot power a blocked controller (`org.bluez.Error.Blocked`). The stop matters: a running bluetoothd 5.82 powers the controller on any unblock, whatever `AutoEnable` says.
+- Installs `~/.config/wireplumber/wireplumber.conf.d/51-bluetooth.conf`: A2DP sink role only (`bluez5.roles = [ a2dp_sink ]`) and hardware volume off (`bluez5.enable-hw-volume = false`), so the phone's slider does not attenuate the stream under the master Volume Level.
+- Masks `mpris-proxy` for `cantina`, so a phone cannot see or control AirPlay over AVRCP.
+
+Check: `bluetoothctl show` reports `Powered: no` after a reboot, and `bluetoothctl power on` succeeds.
 
 ### Stage 3 — Receiver Install Base
 
@@ -447,6 +456,6 @@ ssh cantina@cantina.local '~/cantina-deploy/verify.sh'
 
 | Script | Runs on | Purpose |
 |---|---|---|
-| [`deploy/rpi/setup.sh`](../deploy/rpi/setup.sh) | Raspberry Pi (`cantina`) | Idempotent staged setup (`--base`, `--airplay`, `--cantina`, `--all`) |
+| [`deploy/rpi/setup.sh`](../deploy/rpi/setup.sh) | Raspberry Pi (`cantina`) | Idempotent staged setup (`--base`, `--bluetooth`, `--airplay`, `--cantina`, `--all`) |
 | [`deploy/rpi/deploy.sh`](../deploy/rpi/deploy.sh) | macOS dev host | Builds SvelteKit SPA + cross-compiles `cantina-server` (`cargo-zigbuild`, auto-detecting arch) + `rsync` + restarts `cantina.service`; `--setup` sets up the whole Pi from `site.env` |
 | [`deploy/rpi/verify.sh`](../deploy/rpi/verify.sh) | Raspberry Pi (`cantina`) | Checks lingering, services, PipeWire/`wpctl`, session D-Bus/MPRIS, Cantina ports, mDNS, and 1 GB RAM budget |

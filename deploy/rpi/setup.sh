@@ -30,6 +30,7 @@ case "${RAW_ARCH}" in
 esac
 
 RUN_BASE=false
+RUN_BLUETOOTH=false
 RUN_AIRPLAY=false
 RUN_CANTINA=false
 RUN_ALL=false
@@ -43,7 +44,8 @@ Idempotent Raspberry Pi install base setup for Cantina (detected arch: ${ARCH} /
 
 Stages:
   --base          OS tuning (config.txt, Wi-Fi powersave, volatile journald, zram, port 80),
-                  lingering user setup, core packages, and PipeWire + WirePlumber
+                  lingering user setup, core packages, PipeWire + WirePlumber, and --bluetooth
+  --bluetooth     Bluetooth A2DP sink provisioning only; the controller stays unpowered
   --airplay       Build & configure nqptp (system) + shairport-sync (user, AirPlay 2 + PipeWire + D-Bus/MPRIS)
   --cantina       Install cantina.service user unit
   --all           Run all stages in order (--base --airplay --cantina);
@@ -65,6 +67,7 @@ fi
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base) RUN_BASE=true ;;
+    --bluetooth) RUN_BLUETOOTH=true ;;
     --airplay) RUN_AIRPLAY=true ;;
     --cantina) RUN_CANTINA=true ;;
     --all)
@@ -209,7 +212,7 @@ EOF
     "${TEMPLATES_DIR}/wireplumber-50-headless.conf" \
     "${HOME}/.config/wireplumber/wireplumber.conf.d/50-headless.conf"
 
-  install -d "${HOME}/.config/systemd/user"
+  provision_bluetooth
 
   if systemctl --user daemon-reload 2>/dev/null; then
     systemctl --user enable --now \
@@ -235,6 +238,43 @@ EOF
   else
     echo "NOTE: User systemd bus not yet active; reboot to start PipeWire user services."
     NEEDS_REBOOT=true
+  fi
+}
+
+# Makes the Bluetooth Source possible without turning it on: Cantina powers the controller.
+provision_bluetooth() {
+  log "Bluetooth: A2DP sink provisioning (controller left unpowered)"
+
+  sudo apt-get install -y --no-install-recommends bluez rfkill libspa-0.2-bluetooth
+
+  # BlueZ reads no drop-ins, so main.conf is edited (pristine copy kept as main.conf.orig).
+  # AutoEnable=false keeps the controller unpowered at boot.
+  local conf=/etc/bluetooth/main.conf
+  if ! grep -qx 'AutoEnable=false' "${conf}"; then
+    if ! grep -q '^#*[[:space:]]*AutoEnable[[:space:]]*=' "${conf}"; then
+      echo "ERROR: ${conf} has no AutoEnable line to set; add 'AutoEnable=false' under [Policy]." >&2
+      exit 1
+    fi
+    sudo sed -i.orig 's/^#*[[:space:]]*AutoEnable[[:space:]]*=.*/AutoEnable=false/' "${conf}"
+  fi
+  # A running bluetoothd (5.82) powers the controller on any rfkill unblock, whatever AutoEnable
+  # says, so unblock while it is stopped; the start also loads main.conf. Cantina re-applies its
+  # Bluetooth state after a bluetoothd restart. systemd-rfkill restores the unblock at every boot.
+  sudo systemctl stop bluetooth.service
+  sudo rfkill unblock bluetooth
+  sudo systemctl start bluetooth.service
+
+  install -d "${HOME}/.config/wireplumber/wireplumber.conf.d" "${HOME}/.config/systemd/user"
+  install -m 0644 \
+    "${TEMPLATES_DIR}/wireplumber-51-bluetooth.conf" \
+    "${HOME}/.config/wireplumber/wireplumber.conf.d/51-bluetooth.conf"
+
+  # Masked by hand (the symlink `systemctl --user mask` writes; needs no user bus): mpris-proxy
+  # would let a phone see and control AirPlay over AVRCP, bypassing Cantina's Handoff.
+  ln -sfn /dev/null "${HOME}/.config/systemd/user/mpris-proxy.service"
+  if systemctl --user daemon-reload 2>/dev/null; then
+    systemctl --user stop mpris-proxy.service 2>/dev/null || true
+    systemctl --user try-restart wireplumber.service
   fi
 }
 
@@ -357,6 +397,7 @@ stage_cantina() {
 }
 
 [[ "${RUN_BASE}" == "true" ]] && stage_base
+[[ "${RUN_BLUETOOTH}" == "true" && "${RUN_BASE}" != "true" ]] && provision_bluetooth
 if [[ "${RUN_AIRPLAY}" == "true" || "${RUN_CANTINA}" == "true" ]]; then
   install_settings
 fi
