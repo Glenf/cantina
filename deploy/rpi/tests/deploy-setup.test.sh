@@ -84,6 +84,7 @@ touch "${WORK}/pi/reboot-needed"
 deploy --setup < /dev/null || fail "non-interactive run failed: $(cat "${WORK}/out")"
 ! grep -q '\]: ' "${WORK}/out" || fail "prompted without a terminal"
 log_has "sudo reboot"
+[[ "$(grep -A1 'sudo reboot' "${STUB_LOG}" | tail -1)" == *"-O exit"* ]] || fail "shared connection not closed after the reboot"
 log_has "setup.sh --airplay --cantina"
 log_has "shairport-sync.service"
 
