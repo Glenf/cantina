@@ -200,6 +200,9 @@ pub struct SourceStatus {
     pub can_disable: bool,
     pub state: PlaybackState,
     pub capabilities: SourceCapabilities,
+    /// Unix seconds when the latest pairing window closes; it is open while this is in the
+    /// future. Null until a window opens, and again once the Source is switched off.
+    pub pairing_until: Option<u64>,
 }
 
 /// Canonical live player state owned by the Coordinator (transport-agnostic).

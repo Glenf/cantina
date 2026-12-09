@@ -1,10 +1,13 @@
 <script lang="ts">
   import { cantina } from '#lib/state/cantina.svelte.ts';
+  import type { SourceStatus } from '#lib/types/cantina.ts';
   import { settingsStore } from '#lib/state/settings.svelte.ts';
   import { CantinaRequestError, errorMessage, HttpWsTransport } from '#lib/state/transport.ts';
+  import Button from '#lib/ui/Button.svelte';
   import Row from '#lib/ui/Row.svelte';
   import Section from '#lib/ui/Section.svelte';
   import Switch from '#lib/ui/Switch.svelte';
+  import { formatDuration } from '#lib/utils/format.ts';
 
   const api = new HttpWsTransport();
 
@@ -14,13 +17,32 @@
 
   let switching = $state(false);
   let failure = $state('');
+  let now = $state(Date.now());
+  const pairingUntil = $derived(bluetooth?.enabled ? (bluetooth.pairing_until ?? null) : null);
 
-  /** The switch shows the server's state: it moves when the player state says it changed. */
-  async function setBluetooth(enabled: boolean): Promise<void> {
+  // Seconds left by the server's clock (device clock plus offset), as the PIN lock-out counts.
+  const pairingLeft = $derived(
+    pairingUntil === null
+      ? 0
+      : Math.max(0, Math.ceil(pairingUntil - (now + settingsStore.clockOffsetMs) / 1000)),
+  );
+  const pairingCountdown = $derived(formatDuration(pairingLeft * 1000));
+
+  $effect(() => {
+    if (pairingUntil === null) {
+      return;
+    }
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+
+  /** Runs a Settings request; a lost session sends the user back to the PIN. */
+  async function run(request: () => Promise<SourceStatus>): Promise<void> {
     switching = true;
     failure = '';
     try {
-      await api.setSourceEnabled('bluetooth', enabled);
+      await request();
     } catch (error) {
       if (error instanceof CantinaRequestError && error.status === 401) {
         void settingsStore.refresh();
@@ -30,6 +52,11 @@
     } finally {
       switching = false;
     }
+  }
+
+  /** The switch shows the server's state: it moves when the player state says it changed. */
+  function setBluetooth(enabled: boolean): Promise<void> {
+    return run(() => api.setSourceEnabled('bluetooth', enabled));
   }
 </script>
 
@@ -72,6 +99,27 @@
       bind:checked={() => bluetooth?.enabled ?? false, (on) => void setBluetooth(on)}
       disabled={switching || bluetooth?.can_disable !== true}
     />
+  </Row>
+  <Row
+    label="Pairing"
+    description={pairingLeft > 0
+      ? `Phones can find “${announcedName}” and pair without a code.`
+      : 'Lets a new phone find Cantina for three minutes.'}
+  >
+    {#if pairingLeft > 0}
+      <span class="status" role="status">
+        <span class="dot ready" aria-hidden="true"></span>
+        <span>Open, {pairingCountdown} left</span>
+      </span>
+    {:else}
+      <Button
+        size="sm"
+        disabled={switching || bluetooth?.enabled !== true}
+        onclick={() => run(() => api.openBluetoothPairing())}
+      >
+        Pair a phone
+      </Button>
+    {/if}
   </Row>
   {#if failure}
     <p class="error" role="alert">{failure}</p>

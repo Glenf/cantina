@@ -336,6 +336,16 @@ export class HttpWsTransport implements CantinaTransport {
     );
   }
 
+  /** Opens Bluetooth's pairing window; its deadline follows in the player state too. */
+  async openBluetoothPairing(): Promise<SourceStatus> {
+    return this.#requestJson(
+      '/api/settings/sources/bluetooth/pairing',
+      'POST',
+      'Pair a phone',
+      guards.isSourceStatus,
+    );
+  }
+
   async patchSettings(patch: SettingsPatch): Promise<SettingsView> {
     return this.#requestJson(
       '/api/settings',

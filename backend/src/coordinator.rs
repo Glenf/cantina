@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
@@ -83,7 +84,13 @@ enum CoordinatorRequest {
         enabled: bool,
         reply: oneshot::Sender<Result<SourceStatus, CommandError>>,
     },
+    OpenPairing {
+        reply: oneshot::Sender<Result<SourceStatus, CommandError>>,
+    },
 }
+
+/// How long a pairing window lets new phones find and pair with Cantina.
+pub const PAIRING_WINDOW: Duration = Duration::from_secs(180);
 
 /// Cheap-to-clone handle used by the HTTP/WS module and adapters to talk to the Coordinator.
 #[derive(Debug, Clone)]
@@ -187,6 +194,19 @@ impl AppHandle {
                 enabled,
                 reply: reply_tx,
             })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+
+    /// Opens a [`PAIRING_WINDOW`] on the enabled Bluetooth Source and returns its status.
+    pub async fn open_pairing(&self) -> Result<SourceStatus, CommandError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::OpenPairing { reply: reply_tx })
             .await
             .map_err(|_| CommandError::CoordinatorClosed)?;
 
@@ -526,6 +546,9 @@ impl Coordinator {
                 let result = self.apply_set_enabled(source, enabled);
                 let _ = reply.send(result);
             }
+            CoordinatorRequest::OpenPairing { reply } => {
+                let _ = reply.send(self.apply_open_pairing());
+            }
         }
     }
 
@@ -635,6 +658,10 @@ impl Coordinator {
             }
             if !enabled {
                 self.stop_source(source);
+                // The adapter closes the window when it is switched off.
+                if let Some(entry) = self.state.sources.get_mut(&source) {
+                    entry.pairing_until = None;
+                }
             }
             info!(%source, enabled, "source enabled state changed");
             self.publish();
@@ -642,6 +669,30 @@ impl Coordinator {
         }
         // Sent even when unchanged: the adapter reconciles to it, so a repeat is harmless.
         self.dispatch(source, SourceCommand::SetEnabled(enabled));
+        Ok(status)
+    }
+
+    fn apply_open_pairing(&mut self) -> Result<SourceStatus, CommandError> {
+        let source = SourceId::Bluetooth;
+        let entry = self
+            .state
+            .sources
+            .get_mut(&source)
+            .filter(|status| status.enabled)
+            .ok_or(CommandError::SourceDisabled(source))?;
+        // Wall-clock for the wire; the UI corrects for its own clock with the `Date` header offset.
+        let closes = SystemTime::now() + PAIRING_WINDOW;
+        entry.pairing_until = closes
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs());
+        let status = entry.clone();
+        info!(%source, "pairing window opened");
+        self.publish();
+        self.dispatch(
+            source,
+            SourceCommand::OpenPairing(Instant::now() + PAIRING_WINDOW),
+        );
         Ok(status)
     }
 
@@ -705,7 +756,8 @@ impl Coordinator {
             SourceCommand::Previous => (!status.capabilities.can_previous).then_some("previous"),
             SourceCommand::PauseOrDrop
             | SourceCommand::SetVolume(_)
-            | SourceCommand::SetEnabled(_) => None,
+            | SourceCommand::SetEnabled(_)
+            | SourceCommand::OpenPairing(_) => None,
         };
 
         if let Some(cap_name) = missing_capability {
@@ -1609,6 +1661,43 @@ mod tests {
         let sources = handle.snapshot().sources;
         assert!(sources[&SourceId::Airplay].enabled);
         assert!(!sources[&SourceId::Bluetooth].enabled);
+    }
+
+    #[tokio::test]
+    async fn a_pairing_window_needs_bluetooth_on_and_closes_when_it_is_switched_off() {
+        let (handle, _, bluetooth_cmds, _shutdown) =
+            spawn_two_sources(scratch_enabled_file()).await;
+        let opened = |cmds: &Commands| {
+            cmds.lock()
+                .unwrap()
+                .iter()
+                .any(|c| matches!(c, SourceCommand::OpenPairing(_)))
+        };
+        assert_eq!(
+            handle.open_pairing().await,
+            Err(CommandError::SourceDisabled(SourceId::Bluetooth))
+        );
+
+        handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let until = handle.open_pairing().await.unwrap().pairing_until.unwrap();
+        assert!((now + PAIRING_WINDOW).as_secs().abs_diff(until) <= 1);
+        let bluetooth = || handle.snapshot().sources[&SourceId::Bluetooth].clone();
+        assert_eq!(bluetooth().pairing_until, Some(until));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !opened(&bluetooth_cmds) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        handle
+            .set_enabled(SourceId::Bluetooth, false)
+            .await
+            .unwrap();
+        assert_eq!(bluetooth().pairing_until, None);
+        wait_for_command(&bluetooth_cmds, SourceCommand::SetEnabled(false)).await;
     }
 
     #[tokio::test]

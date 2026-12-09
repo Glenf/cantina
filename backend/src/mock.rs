@@ -232,7 +232,10 @@ impl SourceAdapter for MockSourceAdapter {
                             guard.state = PlaybackState::Playing;
                         }
                     }
-                    SourceCommand::SetVolume(_) | SourceCommand::SetEnabled(true) => return Ok(()),
+                    // The Coordinator shows the pairing window; a mock has no phones to pair.
+                    SourceCommand::SetVolume(_)
+                    | SourceCommand::SetEnabled(true)
+                    | SourceCommand::OpenPairing(_) => return Ok(()),
                     // Like a phone being disconnected.
                     SourceCommand::SetEnabled(false) => {
                         guard.state = PlaybackState::Stopped;
