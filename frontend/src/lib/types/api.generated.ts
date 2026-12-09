@@ -195,6 +195,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/settings/sources/{source}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** Enable or disable a Source; the choice is kept across restarts */
+        readonly put: operations["putSourceEnabled"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/settings/wifi": {
         readonly parameters: {
             readonly query?: never;
@@ -328,6 +345,11 @@ export interface components {
         /** @description Uniform versioned JSON envelope for HTTP success responses. */
         readonly Envelope_for_SettingsView: {
             readonly data: components["schemas"]["SettingsView"];
+            readonly version: string;
+        };
+        /** @description Uniform versioned JSON envelope for HTTP success responses. */
+        readonly Envelope_for_SourceStatus: {
+            readonly data: components["schemas"]["SourceStatus"];
             readonly version: string;
         };
         /** @description Uniform versioned JSON envelope for HTTP success responses. */
@@ -498,20 +520,33 @@ export interface components {
             readonly can_play_pause: boolean;
             readonly can_previous: boolean;
         };
+        /** @description Request body for `PUT /api/settings/sources/{source}`. */
+        readonly SourceEnabledRequest: {
+            readonly enabled: boolean;
+        };
         /**
          * @description Supported receiver audio sources.
          * @enum {string}
          */
-        readonly SourceId: "airplay";
-        /** @description Per-source availability, playback state, and capabilities. */
+        readonly SourceId: "airplay" | "bluetooth";
+        /** @description Path parameter for routes about one Source, such as `PUT /api/settings/sources/{source}`. */
+        readonly SourcePath: {
+            readonly source: components["schemas"]["SourceId"];
+        };
+        /** @description Per-source availability, enabled flag, playback state, and capabilities. */
         readonly SourceStatus: {
             readonly available: boolean;
+            /** @description Whether a Settings user may switch `enabled`; a Source that cannot is always enabled. */
+            readonly can_disable: boolean;
             readonly capabilities: components["schemas"]["SourceCapabilities"];
+            /** @description Whether the Source may accept audio at all; a Source with no adapter is never enabled. */
+            readonly enabled: boolean;
             readonly state: components["schemas"]["PlaybackState"];
         };
         /** @description Wire projection of per-source status keyed explicitly by each known [`SourceId`]. */
         readonly SourcesView: {
             readonly airplay: components["schemas"]["SourceStatus"];
+            readonly bluetooth: components["schemas"]["SourceStatus"];
         };
         /** @description Wire projection of active track metadata with HTTP artwork URL resolved at the seam. */
         readonly TrackView: {
@@ -1313,6 +1348,87 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly default: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putSourceEnabled: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly source: components["schemas"]["SourceId"];
+            };
+            readonly cookie?: never;
+        };
+        /** @description Request body for `PUT /api/settings/sources/{source}`. */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SourceEnabledRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Uniform versioned JSON envelope for HTTP success responses. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_for_SourceStatus"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session (unauthorized) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The Source cannot be switched off (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The choice could not be saved (internal_error) */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description RFC 9457 Problem Details error response */
             readonly default: {

@@ -805,6 +805,109 @@
         }
       }
     },
+    "/api/settings/sources/{source}": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Enable or disable a Source; the choice is kept across restarts",
+        "operationId": "putSourceEnabled",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SourceId"
+            },
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "description": "Request body for `PUT /api/settings/sources/{source}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceEnabledRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_SourceStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Source cannot be switched off (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The choice could not be saved (internal_error)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/wifi": {
       "get": {
         "tags": [
@@ -1354,6 +1457,22 @@
           "data"
         ]
       },
+      "Envelope_for_SourceStatus": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SourceStatus"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
       "Envelope_for_TransportAccepted": {
         "description": "Uniform versioned JSON envelope for HTTP success responses.",
         "type": "object",
@@ -1865,22 +1984,55 @@
           "can_previous"
         ]
       },
+      "SourceEnabledRequest": {
+        "description": "Request body for `PUT /api/settings/sources/{source}`.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
       "SourceId": {
         "description": "Supported receiver audio sources.",
         "type": "string",
         "enum": [
-          "airplay"
+          "airplay",
+          "bluetooth"
+        ]
+      },
+      "SourcePath": {
+        "description": "Path parameter for routes about one Source, such as `PUT /api/settings/sources/{source}`.",
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/SourceId"
+          }
+        },
+        "required": [
+          "source"
         ]
       },
       "SourceStatus": {
-        "description": "Per-source availability, playback state, and capabilities.",
+        "description": "Per-source availability, enabled flag, playback state, and capabilities.",
         "type": "object",
         "properties": {
           "available": {
             "type": "boolean"
           },
+          "can_disable": {
+            "description": "Whether a Settings user may switch `enabled`; a Source that cannot is always enabled.",
+            "type": "boolean"
+          },
           "capabilities": {
             "$ref": "#/components/schemas/SourceCapabilities"
+          },
+          "enabled": {
+            "description": "Whether the Source may accept audio at all; a Source with no adapter is never enabled.",
+            "type": "boolean"
           },
           "state": {
             "$ref": "#/components/schemas/PlaybackState"
@@ -1888,6 +2040,8 @@
         },
         "required": [
           "available",
+          "enabled",
+          "can_disable",
           "state",
           "capabilities"
         ]
@@ -1898,10 +2052,14 @@
         "properties": {
           "airplay": {
             "$ref": "#/components/schemas/SourceStatus"
+          },
+          "bluetooth": {
+            "$ref": "#/components/schemas/SourceStatus"
           }
         },
         "required": [
-          "airplay"
+          "airplay",
+          "bluetooth"
         ]
       },
       "TrackView": {

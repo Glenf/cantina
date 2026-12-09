@@ -86,10 +86,6 @@ impl AirPlayAdapter {
 }
 
 impl SourceAdapter for AirPlayAdapter {
-    fn id(&self) -> SourceId {
-        SourceId::Airplay
-    }
-
     fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
         #[cfg(target_os = "linux")]
         {
@@ -382,6 +378,8 @@ mod linux {
     pub(super) async fn send_command(bus: DbusBus, command: SourceCommand) -> Result<(), String> {
         let conn = connect_bus(bus).await?;
         match command {
+            // AirPlay cannot be disabled, so the Coordinator never sends this.
+            SourceCommand::SetEnabled(_) => Ok(()),
             SourceCommand::PauseOrDrop => {
                 let proxy = ShairportSyncProxy::new(&conn)
                     .await
@@ -414,7 +412,9 @@ mod linux {
                     SourceCommand::PlayPause => player.play_pause().await,
                     SourceCommand::Next => player.next().await,
                     SourceCommand::Previous => player.previous().await,
-                    SourceCommand::PauseOrDrop | SourceCommand::SetVolume(_) => Ok(()),
+                    SourceCommand::PauseOrDrop
+                    | SourceCommand::SetVolume(_)
+                    | SourceCommand::SetEnabled(_) => Ok(()),
                 };
                 res.map_err(|err| format!("shairport-sync MPRIS command failed: {err}"))
             }

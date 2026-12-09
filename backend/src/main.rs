@@ -22,6 +22,10 @@ use cantina_server::settings::{Settings, set_pin};
 use cantina_server::source::{SourceAdapter, SourceEvent};
 use cantina_server::wifi::Wifi;
 
+/// The Sources a Settings user enabled, kept apart from `settings.env` because saving that file
+/// restarts Cantina's services.
+const ENABLED_SOURCES_FILE: &str = "sources-enabled";
+
 fn resolve_mock_mode() -> bool {
     env::var("CANTINA_MOCK").map_or(cfg!(target_os = "macos"), |value| {
         matches!(
@@ -135,8 +139,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let wiring = if mock_mode {
         let initial_volume = VolumeState::default();
         let output: Arc<dyn AudioOutput> = Arc::new(MockOutput::new(initial_volume));
-        let (adapters, controller) =
-            build_mock_sources(&artwork, event_tx.clone(), shutdown_rx.clone());
+        let (adapters, controller) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
         RuntimeWiring {
             output,
             initial_volume,
@@ -161,12 +164,16 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let settings_dir = resolve_settings_dir(mock_mode);
+    let settings = Settings::open(settings_dir.clone())?;
+
     let output = wiring.output.clone();
     let app = spawn_coordinator(
         wiring.adapters,
         wiring.output,
         artwork,
         wiring.initial_volume,
+        settings_dir.join(ENABLED_SOURCES_FILE),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -182,8 +189,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or_default();
 
-    let settings_dir = resolve_settings_dir(mock_mode);
-    let settings = Settings::open(settings_dir)?;
     let settings = Arc::new(if mock_mode {
         settings
     } else {

@@ -20,6 +20,15 @@ function sampleState(volume: VolumeState = { level: 55, muted: false }): PlayerS
     sources: {
       airplay: {
         available: true,
+        enabled: true,
+        can_disable: false,
+        state: 'stopped',
+        capabilities: { can_play_pause: true, can_next: true, can_previous: true },
+      },
+      bluetooth: {
+        available: true,
+        enabled: false,
+        can_disable: true,
         state: 'stopped',
         capabilities: { can_play_pause: true, can_next: true, can_previous: true },
       },
