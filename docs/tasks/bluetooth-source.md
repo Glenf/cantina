@@ -99,6 +99,7 @@ Delivers: on the Pi, switching Bluetooth on powers the controller and makes it c
 Boundaries: the Linux zbus adapter for `Adapter1` power, connectable state and availability, wired in `main.rs`. No playback state, metadata, volume or pairing.
 Closes: 2, 3, 4, 8
 Status: blocked
+Code done; Pi proof pending deploy.
 Blocked by: T1, T2
 Waiting on: none
 
