@@ -190,7 +190,7 @@ If T1 found no AVRCP `Volume` with hardware volume off, this task is blocked on 
 Delivers: while Bluetooth is on, a Settings user presses "Pair a phone". For about three minutes Cantina is discoverable under its device name, and a phone pairs without a code and is trusted. Starting pairing without a session, or while Bluetooth is off, returns a Problem error.
 Boundaries: a `NoInputNoOutput` `Agent1` that accepts only while the window is open, the window itself, the route, and the button. No device list and no forget (T7).
 Closes: 5, 6
-Status: ready
+Status: done (proof: phone check 2026-12-09 by owner: not visible while closed; "Pair a phone" made Cantina Pi3 visible, the phone paired without a code and played, and the device is Paired and Trusted; the window closed after 180 s (Discoverable and Pairable no); the phone reconnected outside the window with no agent call. HTTP tests cover the no-session and Bluetooth-off errors. Screenshot from mock mode.)
 Blocked by: T3
 Waiting on: none
 
