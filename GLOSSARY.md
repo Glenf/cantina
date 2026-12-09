@@ -5,8 +5,12 @@ A receiver-first audio player appliance that unifies AirPlay playback, master vo
 ## Language
 
 **Source**:
-One of Cantina's receiver audio inputs. Today `AirPlay` is the only one.
+One of Cantina's receiver audio inputs: `AirPlay`, and `Bluetooth` (a phone playing over A2DP).
 _Avoid_: provider, input, receiver daemon
+
+**Enabled**:
+Whether a Source may accept audio at all, as chosen by a Settings user and kept across reboots. Owned by the Coordinator. Distinct from **available** (the Source's daemon or hardware can be reached right now). `AirPlay` is always enabled; `Bluetooth` starts disabled.
+_Avoid_: active (that is the Source currently playing), on/off, powered
 
 **Player State**:
 The canonical live snapshot of the appliance: active Source, playback status, active track, master volume, and per-Source availability and capabilities.
