@@ -152,6 +152,9 @@ for stub in apt-get systemctl rfkill; do
 done
 # shellcheck disable=SC2016 # expanded by the stub at run time
 printf '#!/bin/sh\necho "sudo $*" >> "${STUB_LOG}"\nexec "$@"\n' > "${WORK}/bin/sudo"
+# setup.sh refuses anything but a Pi's architecture; CI runs on x86_64.
+# shellcheck disable=SC2016 # expanded by the stub at run time
+printf '#!/bin/sh\n[ "$1" = -m ] && { echo aarch64; exit 0; }\nexec /usr/bin/uname "$@"\n' > "${WORK}/bin/uname"
 chmod +x "${WORK}/bin/"*
 CONF="${WORK}/etc/bluetooth/main.conf"
 bt_setup() {
