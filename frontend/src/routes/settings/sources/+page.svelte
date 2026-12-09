@@ -46,9 +46,11 @@
   let confirming = $state<PairedDevice | null>(null);
   const pairingOpen = $derived(pairingLeft > 0);
 
-  // Loads the list on arrival and again when a pairing window closes, when a new phone shows.
+  // Loads the list on arrival, when a pairing window closes, and when the Bluetooth state changes:
+  // a newly paired phone connecting shows up without waiting for the window to end.
+  const bluetoothState = $derived(bluetooth?.state);
   $effect(() => {
-    if (!pairingOpen) {
+    if (!pairingOpen || bluetoothState !== 'stopped') {
       untrack(() => void loadDevices());
     }
   });
