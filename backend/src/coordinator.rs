@@ -26,7 +26,7 @@ pub enum CommandError {
     /// The Source is disabled, so it cannot be selected.
     SourceDisabled(SourceId),
     /// The Source cannot be disabled, so its enabled state cannot change.
-    NotSwitchable(SourceId),
+    CannotDisable(SourceId),
     /// The enabled state could not be saved; nothing changed.
     StorageFailed(String),
     UnsupportedCapability(&'static str),
@@ -49,7 +49,7 @@ impl std::fmt::Display for CommandError {
             Self::NoActiveSource => f.write_str("no active audio source"),
             Self::SourceUnavailable(source) => write!(f, "source '{source}' is unavailable"),
             Self::SourceDisabled(source) => write!(f, "source '{source}' is disabled"),
-            Self::NotSwitchable(source) => write!(f, "source '{source}' cannot be switched off"),
+            Self::CannotDisable(source) => write!(f, "source '{source}' cannot be disabled"),
             Self::StorageFailed(msg) => write!(f, "saving the enabled sources failed: {msg}"),
             Self::UnsupportedCapability(cap) => {
                 write!(f, "active source does not support '{cap}'")
@@ -673,7 +673,7 @@ impl Coordinator {
             .get(&source)
             .filter(|status| status.can_disable)
             .cloned()
-            .ok_or(CommandError::NotSwitchable(source))?;
+            .ok_or(CommandError::CannotDisable(source))?;
         if status.enabled != enabled {
             // Saved first, so a failed write changes nothing.
             let lines = self
@@ -691,7 +691,7 @@ impl Coordinator {
             }
             if !enabled {
                 self.stop_source(source);
-                // The adapter closes the window when it is switched off.
+                // The adapter closes the window when it is disabled.
                 if let Some(entry) = self.state.sources.get_mut(&source) {
                     entry.pairing_until = None;
                 }
@@ -713,6 +713,10 @@ impl Coordinator {
             .get_mut(&source)
             .filter(|status| status.enabled)
             .ok_or(CommandError::SourceDisabled(source))?;
+        // No controller (bluetoothd down, rfkill-blocked): no phone could find Cantina.
+        if !entry.available {
+            return Err(CommandError::SourceUnavailable(source));
+        }
         // Wall-clock for the wire; the UI corrects for its own clock with the `Date` header offset.
         let closes = SystemTime::now() + PAIRING_WINDOW;
         entry.pairing_until = closes
@@ -1685,7 +1689,7 @@ mod tests {
 
         assert_eq!(
             handle.set_enabled(SourceId::Airplay, false).await,
-            Err(CommandError::NotSwitchable(SourceId::Airplay))
+            Err(CommandError::CannotDisable(SourceId::Airplay))
         );
         assert!(matches!(
             handle.set_enabled(SourceId::Bluetooth, true).await,

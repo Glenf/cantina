@@ -201,7 +201,7 @@ pub struct SourceStatus {
     pub state: PlaybackState,
     pub capabilities: SourceCapabilities,
     /// Unix seconds when the latest pairing window closes; it is open while this is in the
-    /// future. Null until a window opens, and again once the Source is switched off.
+    /// future. Null until a window opens, and again once the Source is disabled.
     pub pairing_until: Option<u64>,
 }
 

@@ -304,6 +304,8 @@ mod linux {
     trait Device1 {
         fn disconnect(&self) -> zbus::Result<()>;
         #[zbus(property)]
+        fn paired(&self) -> zbus::Result<bool>;
+        #[zbus(property)]
         fn set_trusted(&self, value: bool) -> zbus::Result<()>;
     }
 
@@ -333,26 +335,35 @@ mod linux {
     }
 
     impl Agent {
-        /// The device path holds the phone's address, so neither it nor the name is logged.
+        /// Accepts a pairing step (`service` false) or a service (`service` true) while the window
+        /// is open. A service is authorized only for a phone that has paired, which is then
+        /// trusted so it reconnects later: a device that connected without bonding, once
+        /// trusted, could play outside the window and could not be forgotten in Settings, which
+        /// lists paired phones. The device path holds the phone's address, so neither it nor the
+        /// name is logged.
         async fn accept(
             &self,
             conn: &Connection,
             device: &OwnedObjectPath,
+            service: bool,
         ) -> Result<(), AgentError> {
             if !window_open(*self.window.borrow(), Instant::now()) {
                 info!("Bluetooth request rejected: no pairing window is open");
                 return Err(AgentError::Rejected);
             }
-            let trusted = async {
-                Device1Proxy::builder(conn)
+            if service {
+                let phone = Device1Proxy::builder(conn)
                     .path(device)
                     .build()
-                    .await?
-                    .set_trusted(true)
                     .await
-            };
-            if let Err(err) = trusted.await {
-                warn!(error = %err, "trusting a newly paired phone failed");
+                    .map_err(|_| AgentError::Rejected)?;
+                if !phone.paired().await.unwrap_or(false) {
+                    info!("Bluetooth request rejected: the device has not paired");
+                    return Err(AgentError::Rejected);
+                }
+                if let Err(err) = phone.set_trusted(true).await {
+                    warn!(error = %redact(&err), "trusting a newly paired phone failed");
+                }
             }
             info!("Bluetooth request accepted in the pairing window");
             Ok(())
@@ -373,7 +384,7 @@ mod linux {
             device: OwnedObjectPath,
             #[zbus(connection)] conn: &Connection,
         ) -> Result<(), AgentError> {
-            self.accept(conn, &device).await
+            self.accept(conn, &device, false).await
         }
 
         async fn request_confirmation(
@@ -384,7 +395,7 @@ mod linux {
         ) -> Result<(), AgentError> {
             // Just Works: there is no one to compare the passkey with.
             let _ = passkey;
-            self.accept(conn, &device).await
+            self.accept(conn, &device, false).await
         }
 
         async fn authorize_service(
@@ -394,7 +405,7 @@ mod linux {
             #[zbus(connection)] conn: &Connection,
         ) -> Result<(), AgentError> {
             debug!(%uuid, "BlueZ asks to authorize a service");
-            self.accept(conn, &device).await
+            self.accept(conn, &device, true).await
         }
 
         fn cancel(&self) {}
@@ -448,7 +459,7 @@ mod linux {
         desired: watch::Sender<Option<bool>>,
         /// Kept current by the supervisor; `None` while no phone is connected.
         target: watch::Sender<Option<Target>>,
-        /// When the pairing window closes; `None` once Bluetooth is switched off.
+        /// When the pairing window closes; `None` once Bluetooth is disabled.
         pairing: watch::Sender<Option<Instant>>,
         /// Hashes device paths into paired-phone ids.
         key: RandomState,
@@ -545,7 +556,7 @@ mod linux {
                     .map_err(|err| err.to_string())?
                     .remove_device(&path)
                     .await
-                    .map_err(|err| format!("forgetting the phone failed: {err}"))?;
+                    .map_err(|err| format!("forgetting the phone failed: {}", redact(&err)))?;
                 info!("a paired phone was forgotten");
                 Ok(true)
             })
@@ -602,10 +613,10 @@ mod linux {
             .path(volume.transport.as_str())
             .build()
             .await
-            .map_err(|err| err.to_string())?
+            .map_err(|err| redact(&err))?
             .set_volume(level_to_avrcp(level))
             .await
-            .map_err(|err| format!("setting the phone's volume failed: {err}"))
+            .map_err(|err| format!("setting the phone's volume failed: {}", redact(&err)))
     }
 
     /// Sends a transport command or a handoff pause to the reported phone.
@@ -631,7 +642,7 @@ mod linux {
             .path(player.path.as_str())
             .build()
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| redact(&err))?;
         let playing = phone.state() == PlaybackState::Playing;
         let result = match command {
             SourceCommand::Pause => proxy.pause().await,
@@ -641,7 +652,7 @@ mod linux {
             SourceCommand::Previous => proxy.previous().await,
             SourceCommand::PauseOrDrop => {
                 if let Err(err) = proxy.pause().await {
-                    warn!(error = %err, "pausing the phone failed");
+                    warn!(error = %redact(&err), "pausing the phone failed");
                 }
                 let still_playing = |t: &Option<Target>| {
                     t.as_ref().is_some_and(|t| {
@@ -662,7 +673,7 @@ mod linux {
             | SourceCommand::SetEnabled(_)
             | SourceCommand::OpenPairing(_) => Ok(()),
         };
-        result.map_err(|err| format!("phone {command:?} failed: {err}"))
+        result.map_err(|err| format!("phone {command:?} failed: {}", redact(&err)))
     }
 
     async fn disconnect(conn: &Connection, device: &str) -> Result<(), String> {
@@ -670,10 +681,20 @@ mod linux {
             .path(device)
             .build()
             .await
-            .map_err(|err| err.to_string())?
+            .map_err(|err| redact(&err))?
             .disconnect()
             .await
-            .map_err(|err| format!("disconnecting the phone failed: {err}"))
+            .map_err(|err| format!("disconnecting the phone failed: {}", redact(&err)))
+    }
+
+    /// The D-Bus error name only: `BlueZ`'s messages about a device can carry its object path,
+    /// which holds the phone's address.
+    fn redact(err: &zbus::Error) -> String {
+        match err {
+            zbus::Error::MethodError(name, _, _) => name.to_string(),
+            zbus::Error::FDO(err) => err.name().to_string(),
+            _ => "D-Bus error".to_owned(),
+        }
     }
 
     async fn run_supervisor(

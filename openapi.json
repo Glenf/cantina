@@ -886,7 +886,7 @@
             }
           },
           "409": {
-            "description": "The Source cannot be switched off (conflict)",
+            "description": "The Source cannot be disabled (conflict)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -947,7 +947,7 @@
             }
           },
           "409": {
-            "description": "Bluetooth is switched off (source_unavailable)",
+            "description": "Bluetooth is disabled or unavailable (source_unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2283,7 +2283,7 @@
             "type": "boolean"
           },
           "pairing_until": {
-            "description": "Unix seconds when the latest pairing window closes; it is open while this is in the\n future. Null until a window opens, and again once the Source is switched off.",
+            "description": "Unix seconds when the latest pairing window closes; it is open while this is in the\n future. Null until a window opens, and again once the Source is disabled.",
             "type": [
               "integer",
               "null"

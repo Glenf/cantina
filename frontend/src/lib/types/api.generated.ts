@@ -622,7 +622,7 @@ export interface components {
             /**
              * Format: uint64
              * @description Unix seconds when the latest pairing window closes; it is open while this is in the
-             *      future. Null until a window opens, and again once the Source is switched off.
+             *      future. Null until a window opens, and again once the Source is disabled.
              */
             readonly pairing_until: number | null;
             readonly state: components["schemas"]["PlaybackState"];
@@ -1487,7 +1487,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The Source cannot be switched off (conflict) */
+            /** @description The Source cannot be disabled (conflict) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1667,7 +1667,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Bluetooth is switched off (source_unavailable) */
+            /** @description Bluetooth is disabled or unavailable (source_unavailable) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

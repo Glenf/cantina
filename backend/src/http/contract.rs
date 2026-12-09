@@ -407,7 +407,7 @@ impl From<CommandError> for Problem {
                 ProblemCode::AdapterFailed,
                 err.to_string(),
             ),
-            CommandError::NotSwitchable(_) => Self::conflict(err.to_string()),
+            CommandError::CannotDisable(_) => Self::conflict(err.to_string()),
             CommandError::StorageFailed(_) => Self::internal(err.to_string()),
             CommandError::OutputNotFound | CommandError::DeviceNotFound => {
                 Self::not_found(err.to_string())
