@@ -750,6 +750,8 @@ mod tests {
         id: SourceId,
         received: Arc<StdMutex<Vec<SourceCommand>>>,
         notified: Arc<Notify>,
+        /// A test holding this for writing keeps each command running after it is recorded.
+        hold: Arc<tokio::sync::RwLock<()>>,
     }
 
     impl RecordingAdapter {
@@ -760,6 +762,7 @@ mod tests {
                 id,
                 received: Arc::clone(&received),
                 notified: Arc::clone(&notified),
+                hold: Arc::default(),
             });
             (adapter, received, notified)
         }
@@ -774,6 +777,7 @@ mod tests {
             Box::pin(async move {
                 self.received.lock().unwrap().push(command);
                 self.notified.notify_waiters();
+                let _running = self.hold.read().await;
                 Ok(())
             })
         }
@@ -1332,8 +1336,17 @@ mod tests {
     async fn spawn_two_sources(
         enabled_file: PathBuf,
     ) -> (AppHandle, Commands, Commands, watch::Sender<bool>) {
-        let (airplay, airplay_cmds, _) = RecordingAdapter::new(SourceId::Airplay);
         let (bluetooth, bluetooth_cmds, _) = RecordingAdapter::new(SourceId::Bluetooth);
+        let (handle, airplay_cmds, shutdown) = spawn_with_bluetooth(enabled_file, bluetooth).await;
+        (handle, airplay_cmds, bluetooth_cmds, shutdown)
+    }
+
+    /// Like [`spawn_two_sources`], with the given Bluetooth adapter.
+    async fn spawn_with_bluetooth(
+        enabled_file: PathBuf,
+        bluetooth: Arc<RecordingAdapter>,
+    ) -> (AppHandle, Commands, watch::Sender<bool>) {
+        let (airplay, airplay_cmds, _) = RecordingAdapter::new(SourceId::Airplay);
         let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
         adapters.insert(SourceId::Airplay, airplay);
         adapters.insert(SourceId::Bluetooth, bluetooth);
@@ -1362,18 +1375,135 @@ mod tests {
         while !rx.borrow_and_update().sources.values().all(|s| s.available) {
             rx.changed().await.unwrap();
         }
-        (handle, airplay_cmds, bluetooth_cmds, shutdown_tx)
+        (handle, airplay_cmds, shutdown_tx)
     }
 
     /// Waits until `cmds` has received `command`.
     async fn wait_for_command(cmds: &Commands, command: SourceCommand) {
+        wait_for_times(cmds, command, 1).await;
+    }
+
+    /// Waits until `cmds` has received `command` at least `times` times.
+    async fn wait_for_times(cmds: &Commands, command: SourceCommand, times: usize) {
+        let count = || {
+            cmds.lock()
+                .unwrap()
+                .iter()
+                .filter(|&&c| c == command)
+                .count()
+        };
         tokio::time::timeout(Duration::from_secs(1), async {
-            while !cmds.lock().unwrap().contains(&command) {
+            while count() < times {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("{command:?} never arrived"));
+        .unwrap_or_else(|_| panic!("{command:?} never arrived {times} times"));
+    }
+
+    async fn wait_for_active(rx: &mut watch::Receiver<PlayerState>, source: Option<SourceId>) {
+        while rx.borrow_and_update().active_source != source {
+            rx.changed().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn airplay_taking_over_pauses_or_drops_bluetooth() {
+        let (handle, _, bluetooth_cmds, _shutdown) =
+            spawn_two_sources(scratch_enabled_file()).await;
+        handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+        events.send(playing(SourceId::Bluetooth)).await.unwrap();
+        wait_for_active(&mut rx, Some(SourceId::Bluetooth)).await;
+
+        events.send(playing(SourceId::Airplay)).await.unwrap();
+        wait_for_active(&mut rx, Some(SourceId::Airplay)).await;
+        wait_for_command(&bluetooth_cmds, SourceCommand::PauseOrDrop).await;
+        assert_eq!(
+            handle.snapshot().sources[&SourceId::Bluetooth].state,
+            PlaybackState::Paused
+        );
+    }
+
+    /// Bluetooth plays, then `AirPlay` takes over while Bluetooth's adapter is busy, so the
+    /// pause-or-drop for Bluetooth is still queued. Dropping the guard lets it run.
+    async fn airplay_takes_over_from_busy_bluetooth() -> (
+        AppHandle,
+        Commands,
+        tokio::sync::OwnedRwLockWriteGuard<()>,
+        watch::Sender<bool>,
+    ) {
+        let (bluetooth, bluetooth_cmds, _) = RecordingAdapter::new(SourceId::Bluetooth);
+        let busy = Arc::clone(&bluetooth.hold).write_owned().await;
+        let (handle, _, shutdown) = spawn_with_bluetooth(scratch_enabled_file(), bluetooth).await;
+        handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+        events.send(playing(SourceId::Bluetooth)).await.unwrap();
+        wait_for_active(&mut rx, Some(SourceId::Bluetooth)).await;
+        events.send(playing(SourceId::Airplay)).await.unwrap();
+        wait_for_active(&mut rx, Some(SourceId::Airplay)).await;
+        (handle, bluetooth_cmds, busy, shutdown)
+    }
+
+    /// Releases Bluetooth's adapter and returns once every command queued before now has run.
+    async fn drain_bluetooth(
+        handle: &AppHandle,
+        cmds: &Commands,
+        busy: tokio::sync::OwnedRwLockWriteGuard<()>,
+    ) {
+        drop(busy);
+        // Queued behind the pause-or-drop; the first `SetEnabled(true)` came from the setup.
+        handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        wait_for_times(cmds, SourceCommand::SetEnabled(true), 2).await;
+    }
+
+    #[tokio::test]
+    async fn a_pause_or_drop_is_skipped_when_bluetooth_resumed_first() {
+        let (handle, bluetooth_cmds, busy, _shutdown) =
+            airplay_takes_over_from_busy_bluetooth().await;
+        let mut rx = handle.subscribe();
+        handle
+            .event_sender()
+            .send(playing(SourceId::Bluetooth))
+            .await
+            .unwrap();
+        wait_for_active(&mut rx, Some(SourceId::Bluetooth)).await;
+
+        drain_bluetooth(&handle, &bluetooth_cmds, busy).await;
+        assert!(
+            !bluetooth_cmds
+                .lock()
+                .unwrap()
+                .contains(&SourceCommand::PauseOrDrop)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pause_or_drop_is_skipped_when_another_switch_happened_first() {
+        let (handle, bluetooth_cmds, busy, _shutdown) =
+            airplay_takes_over_from_busy_bluetooth().await;
+        let mut rx = handle.subscribe();
+        // `AirPlay` going away clears the active Source: a switch that does not resume Bluetooth.
+        handle
+            .event_sender()
+            .send(SourceEvent::AvailabilityChanged {
+                source: SourceId::Airplay,
+                available: false,
+                capabilities: SourceCapabilities::default(),
+            })
+            .await
+            .unwrap();
+        wait_for_active(&mut rx, None).await;
+
+        drain_bluetooth(&handle, &bluetooth_cmds, busy).await;
+        assert!(
+            !bluetooth_cmds
+                .lock()
+                .unwrap()
+                .contains(&SourceCommand::PauseOrDrop)
+        );
     }
 
     fn playing(source: SourceId) -> SourceEvent {

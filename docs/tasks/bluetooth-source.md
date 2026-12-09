@@ -131,6 +131,7 @@ Delivers: a connected phone's playing, paused or stopped state and its track inf
 Boundaries: `MediaTransport1` state, `MediaPlayer1` metadata and control, and pause-or-drop. Coordinator tests for handoff in both directions and the stale pause-or-drop guard. No volume, no pairing, no artwork.
 Closes: 7, 11 (in part: handoff and stale drop)
 Status: ready
+Code done; Pi proof pending deploy.
 Blocked by: T3
 Waiting on: none
 
