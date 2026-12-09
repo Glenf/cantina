@@ -4,7 +4,7 @@
 //! sends, reports whether the controller can be used at all, and reports and controls the
 //! connected phone's playback.
 
-use crate::model::{PlaybackState, SourceCapabilities, TrackMetadata};
+use crate::model::{PlaybackState, SourceCapabilities, TrackMetadata, VolumeLevel};
 
 /// The `Adapter1` state the adapter reconciles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +61,40 @@ pub struct Phone {
     /// `MediaTransport1.State` is `active`: audio is flowing to Cantina.
     pub streaming: bool,
     pub player: Option<Player>,
+    /// `None` while the phone reports no AVRCP absolute volume.
+    pub volume: Option<Volume>,
+}
+
+/// A phone's AVRCP absolute volume on one `MediaTransport1`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volume {
+    /// The transport object path. It holds the phone's address, so it is never logged.
+    pub transport: String,
+    /// `MediaTransport1.Volume`, `0..=127`.
+    pub avrcp: u16,
+}
+
+/// Maps the phone's AVRCP volume (`0..=127`) to a level. Exact inverse of [`level_to_avrcp`], so a
+/// level Cantina writes comes back as the same level.
+#[must_use]
+pub fn avrcp_to_level(avrcp: u16) -> VolumeLevel {
+    let level = (u32::from(avrcp) * 100 + 63) / 127;
+    VolumeLevel::clamped(u8::try_from(level).unwrap_or(100))
+}
+
+/// Maps a level to the AVRCP volume that puts the phone's slider at the same position.
+#[must_use]
+pub fn level_to_avrcp(level: VolumeLevel) -> u16 {
+    (u16::from(level.get()) * 127 + 50) / 100
+}
+
+/// The `VolumeChanged` to send when the phone's volume goes from `last` to `now`, as
+/// `(level, initial)`. A new transport is a new connection, so its first reading is initial.
+#[must_use]
+pub fn volume_report(last: Option<&Volume>, now: Option<&Volume>) -> Option<(VolumeLevel, bool)> {
+    let now = now.filter(|&now| last != Some(now))?;
+    let initial = last.is_none_or(|last| last.transport != now.transport);
+    Some((avrcp_to_level(now.avrcp), initial))
 }
 
 /// A phone's `MediaPlayer1`.
@@ -139,9 +173,12 @@ mod linux {
     use zbus::proxy::CacheProperties;
     use zbus::{Connection, MessageStream, OwnedObjectPath, OwnedVariant, proxy};
 
-    use super::{Action, Observed, Phone, Player, plan, report, select};
+    use super::{
+        Action, Observed, Phone, Player, Volume, level_to_avrcp, plan, report, select,
+        volume_report,
+    };
     use crate::adapters::sleep_or_shutdown;
-    use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata};
+    use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
     use crate::source::{BoxFuture, SourceAdapter, SourceCommand, SourceEvent};
 
     const BLUEZ: &str = "org.bluez";
@@ -166,6 +203,13 @@ mod linux {
     #[proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
     trait Device1 {
         fn disconnect(&self) -> zbus::Result<()>;
+    }
+
+    #[proxy(interface = "org.bluez.MediaTransport1", default_service = "org.bluez")]
+    trait MediaTransport1 {
+        /// Writing it sends the level to the phone over AVRCP.
+        #[zbus(property)]
+        fn set_volume(&self, value: u16) -> zbus::Result<()>;
     }
 
     #[proxy(interface = "org.bluez.MediaPlayer1", default_service = "org.bluez")]
@@ -218,11 +262,28 @@ mod linux {
                     self.desired.send_replace(Some(enabled));
                     Box::pin(async { Ok(()) })
                 }
-                // ponytail: volume is a no-op until the phone's AVRCP volume is mirrored (T5).
-                SourceCommand::SetVolume(_) => Box::pin(async { Ok(()) }),
+                SourceCommand::SetVolume(level) => {
+                    Box::pin(set_volume(level, self.target.borrow().clone()))
+                }
                 _ => Box::pin(phone_command(command, self.target.subscribe())),
             }
         }
+    }
+
+    /// Moves the reported phone's slider to `level`; nothing to do without one. `BlueZ` reports
+    /// the written value back, which maps to the same level, so the Coordinator ignores the echo.
+    async fn set_volume(level: VolumeLevel, target: Option<Target>) -> Result<(), String> {
+        let Some((conn, volume)) = target.and_then(|t| Some((t.conn, t.phone.volume?))) else {
+            return Ok(());
+        };
+        MediaTransport1Proxy::builder(&conn)
+            .path(volume.transport.as_str())
+            .build()
+            .await
+            .map_err(|err| err.to_string())?
+            .set_volume(level_to_avrcp(level))
+            .await
+            .map_err(|err| format!("setting the phone's volume failed: {err}"))
     }
 
     /// Sends a transport command or a handoff pause to the reported phone.
@@ -404,7 +465,17 @@ mod linux {
                     ..Phone::default()
                 });
                 match iface.as_str() {
-                    TRANSPORT_IFACE => phone.streaming |= text(props, "State") == "active",
+                    TRANSPORT_IFACE => {
+                        let active = text(props, "State") == "active";
+                        let avrcp = props.get("Volume").and_then(|v| u16::try_from(v).ok());
+                        if let Some(avrcp) = avrcp.filter(|_| active || phone.volume.is_none()) {
+                            phone.volume = Some(Volume {
+                                transport: path.to_owned(),
+                                avrcp,
+                            });
+                        }
+                        phone.streaming |= active;
+                    }
                     PLAYER_IFACE => {
                         let status = text(props, "Status");
                         if phone.player.as_ref().is_none_or(|p| p.status != "playing") {
@@ -484,6 +555,7 @@ mod linux {
         let mut last_availability = None;
         let mut last_track = None;
         let mut last_state = None;
+        let mut last_volume: Option<Volume> = None;
 
         loop {
             let managed = objects
@@ -543,6 +615,18 @@ mod linux {
                     })
                     .await;
             }
+            let volume = phone.and_then(|p| p.volume.clone());
+            if let Some((level, initial)) = volume_report(last_volume.as_ref(), volume.as_ref()) {
+                debug!(%level, initial, "phone volume");
+                let _ = events
+                    .send(SourceEvent::VolumeChanged {
+                        source: SourceId::Bluetooth,
+                        level,
+                        initial,
+                    })
+                    .await;
+            }
+            last_volume = volume;
 
             let enabled = *desired.borrow_and_update();
             if let Some(enabled) = enabled {
@@ -667,6 +751,7 @@ mod tests {
                     artwork: None,
                 }),
             }),
+            volume: None,
         }
     }
 
@@ -727,5 +812,61 @@ mod tests {
         assert_eq!(device(select(&idle, Some("b"), &[])), Some("b".into()));
         assert_eq!(device(select(&idle, Some("gone"), &[])), Some("a".into()));
         assert_eq!(select(&[], Some("a"), &[]), None);
+    }
+
+    #[test]
+    fn avrcp_volume_maps_to_levels_and_back_without_drift() {
+        let level = |v| VolumeLevel::new(v).unwrap();
+        assert_eq!(level_to_avrcp(level(100)), 127);
+        assert_eq!(level_to_avrcp(level(0)), 0);
+        assert_eq!(level_to_avrcp(level(50)), 64);
+        assert_eq!(avrcp_to_level(127), level(100));
+        assert_eq!(avrcp_to_level(0), level(0));
+        assert_eq!(avrcp_to_level(64), level(50));
+        // Readings seen from an iPhone.
+        assert_eq!(avrcp_to_level(47), level(37));
+        assert_eq!(avrcp_to_level(31), level(24));
+        // Out of range from a misbehaving phone: full.
+        assert_eq!(avrcp_to_level(u16::MAX), level(100));
+        // A level Cantina writes is echoed back as itself, for every level.
+        for v in 0..=100 {
+            assert_eq!(avrcp_to_level(level_to_avrcp(level(v))), level(v));
+        }
+        // Phone steps settle on a fixed point after one round trip.
+        for avrcp in 0..=127 {
+            let once = avrcp_to_level(avrcp);
+            assert_eq!(avrcp_to_level(level_to_avrcp(once)), once);
+        }
+    }
+
+    #[test]
+    fn a_new_transport_reports_initial_and_repeats_are_dropped() {
+        let vol = |transport: &str, avrcp| Volume {
+            transport: transport.into(),
+            avrcp,
+        };
+        let full = VolumeLevel::MAX;
+        // Connect: first reading is initial.
+        assert_eq!(
+            volume_report(None, Some(&vol("fd0", 127))),
+            Some((full, true))
+        );
+        // The same reading again: nothing.
+        assert_eq!(
+            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 127))),
+            None
+        );
+        // The phone's slider moves: adopted, not initial.
+        assert_eq!(
+            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 64))),
+            Some((VolumeLevel::new(50).unwrap(), false))
+        );
+        // Another phone or a reconnect on a new transport: initial again.
+        assert_eq!(
+            volume_report(Some(&vol("fd0", 64)), Some(&vol("fd1", 127))),
+            Some((full, true))
+        );
+        // No volume: nothing to send.
+        assert_eq!(volume_report(Some(&vol("fd0", 64)), None), None);
     }
 }

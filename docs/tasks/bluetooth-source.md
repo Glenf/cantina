@@ -162,6 +162,7 @@ Delivers: moving the phone's volume slider changes Cantina's master Volume Level
 Boundaries: AVRCP absolute volume through `MediaTransport1.Volume`, mapped like AirPlay's sender volume, including the `initial` push. Volume only.
 Closes: 9
 Status: ready
+Code done; Pi proof pending deploy.
 Blocked by: T4
 Waiting on: none (T1: AVRCP `Volume` present and follows the phone with hardware volume off)
 
