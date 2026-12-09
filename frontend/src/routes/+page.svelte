@@ -11,10 +11,17 @@
   import { appearance } from '#lib/state/appearance.svelte.ts';
   import { cantina } from '#lib/state/cantina.svelte.ts';
   import type { SourceId } from '#lib/types/cantina.ts';
+  import { SOURCE_LABELS, SOURCE_ORDER } from '#lib/types/cantina.ts';
   import IconButton from '#lib/ui/IconButton.svelte';
   import TopBar from '#lib/ui/TopBar.svelte';
 
   let app = $derived(cantina.state);
+
+  let playFrom = $derived(
+    SOURCE_ORDER.filter((source) => app?.sources[source].enabled === true)
+      .map((source) => SOURCE_LABELS[source])
+      .join(' or '),
+  );
 
   let activeCapabilities = $derived(
     app?.active_source ? app.sources[app.active_source].capabilities : null,
@@ -115,6 +122,7 @@
       track={app?.track ?? null}
       connected={cantina.connected}
       theme={appearance.theme}
+      {playFrom}
     />
 
     <div class="controls">

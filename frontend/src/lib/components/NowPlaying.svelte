@@ -11,9 +11,11 @@
     track: TrackMetadata | null;
     connected: boolean;
     theme: string;
+    /** The enabled Sources a listener can play from, such as "AirPlay or Bluetooth". */
+    playFrom: string;
   }
 
-  let { activeSource, playback, track, connected, theme }: Props = $props();
+  let { activeSource, playback, track, connected, theme, playFrom }: Props = $props();
 
   let hasProgress = $derived(
     track !== null && (track.position_ms !== null || track.duration_ms !== null),
@@ -242,7 +244,7 @@
       <p class="byline">Waiting for Cantina audio receiver</p>
     {:else}
       <h1 class="title">{idleHeadline}</h1>
-      <p class="byline">Cast from AirPlay</p>
+      <p class="byline">Play from {playFrom}</p>
     {/if}
   </div>
 
