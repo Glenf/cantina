@@ -130,8 +130,8 @@ Follow `adapters/airplay.rs` for supervising D-Bus connections and shutdown. Ver
 Delivers: a connected phone's playing, paused or stopped state and its track info appear in Player State. Play, pause, next and previous reach the phone. A phone that starts playing takes over from AirPlay, and AirPlay starting pauses the phone, or disconnects it if it ignores the pause.
 Boundaries: `MediaTransport1` state, `MediaPlayer1` metadata and control, and pause-or-drop. Coordinator tests for handoff in both directions and the stale pause-or-drop guard. No volume, no pairing, no artwork.
 Closes: 7, 11 (in part: handoff and stale drop)
-Status: ready
-Code done; Pi proof pending deploy.
+Status: done (proof on cantina-pi3 2026-12-09 with an iPhone and a Mac AirPlay sender: [7] AirPlay -> Bluetooth handoff with title/artist/position/duration, AirPlay stopped; web UI pause/play/next/previous reach the phone; paused phone stays active and keeps its track for 2 min 40 s; Bluetooth -> AirPlay pauses the phone and it stays connected; phone disconnect -> Stopped, no track, no controls; [11] two-Source Coordinator tests green)
+Known issue (deferred by owner 2026-12-09): disconnecting a paused phone produced a brief spurious Bluetooth Playing, which handed off from AirPlay for ~27 s. Likely cause, unconfirmed: during teardown the transport still reads active while MediaPlayer1 is gone or reports stopped, and the rule at adapters/bluetooth.rs:81 treats that as Playing. Confirm with dbus-monitor on the system bus during a disconnect before fixing.
 Blocked by: T3
 Waiting on: none
 
@@ -161,7 +161,7 @@ If an idle phone reports `Stopped` and clears its track or flickers the active S
 Delivers: moving the phone's volume slider changes Cantina's master Volume Level, and moving Cantina's slider moves the phone's. The Bluetooth stream's own PipeWire volume stays at 100%.
 Boundaries: AVRCP absolute volume through `MediaTransport1.Volume`, mapped like AirPlay's sender volume, including the `initial` push. Volume only.
 Closes: 9
-Status: blocked
+Status: ready
 Blocked by: T4
 Waiting on: none (T1: AVRCP `Volume` present and follows the phone with hardware volume off)
 
