@@ -1804,7 +1804,7 @@ async fn wifi_router_with(
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\necho \"$@\" >> \"{}/calls\"\n{script}",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}/calls\"\n{script}",
             dir.display()
         ),
     )
@@ -2061,7 +2061,7 @@ case "$*" in
   *"dev show wlan0") cat "$d/state" 2>/dev/null; exit 0 ;;
   *"connection up"*)
     case "$*" in *passwd-file*)
-      f=$(echo "$*" | sed 's/.*passwd-file //')
+      f=$(printf '%s\n' "$*" | sed 's/.*passwd-file //')
       cp "$f" "$d/seen"; ls -l "$f" | cut -c1-10 > "$d/mode" ;;
     esac
     {on_up} ;;
@@ -2687,7 +2687,7 @@ async fn audio_refuses_unknown_and_unplugged_outputs_and_switches_nothing() {
     std::fs::write(
         &pw_metadata,
         format!(
-            "#!/bin/sh\n[ \"$1\" = -m ] && exec sleep 60\necho \"$@\" >> \"{}/calls\"\n",
+            "#!/bin/sh\n[ \"$1\" = -m ] && exec sleep 60\nprintf '%s\\n' \"$*\" >> \"{}/calls\"\n",
             dir.display()
         ),
     )
