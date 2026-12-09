@@ -65,6 +65,14 @@ fn build_linux_adapters(
             shutdown_rx.clone(),
         ),
     );
+    #[cfg(target_os = "linux")]
+    adapters.insert(
+        SourceId::Bluetooth,
+        cantina_server::adapters::bluetooth::BluetoothAdapter::spawn(
+            event_tx.clone(),
+            shutdown_rx.clone(),
+        ),
+    );
     adapters
 }
 

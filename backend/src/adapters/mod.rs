@@ -1,4 +1,5 @@
 pub mod airplay;
+pub mod bluetooth;
 
 use std::time::Duration;
 
