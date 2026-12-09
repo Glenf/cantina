@@ -4,9 +4,12 @@
 //! sends, reports whether the controller can be used at all, and reports and controls the
 //! connected phone's playback.
 
+use std::hash::{BuildHasher, RandomState};
 use std::time::Instant;
 
-use crate::model::{PlaybackState, SourceCapabilities, TrackMetadata, VolumeLevel};
+use crate::model::{
+    PairedDeviceView, PlaybackState, SourceCapabilities, TrackMetadata, VolumeLevel,
+};
 
 /// The `Adapter1` state the adapter reconciles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +201,40 @@ pub fn report(phone: Option<&Phone>) -> (PlaybackState, Option<TrackMetadata>, S
     (phone.state(), track, capabilities)
 }
 
+/// A `Device1` in `BlueZ`'s store. Personal data: the path holds the address, so none of it is
+/// logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDevice {
+    pub path: String,
+    pub paired: bool,
+    /// `Device1.Name`, as the phone announces it; `None` for a device that sent none.
+    pub name: Option<String>,
+    /// `Device1.Alias`: a name set on the Pi, else `Name`, else made from the address.
+    pub alias: String,
+}
+
+/// The paired devices by name, each with its path. The id is `key`'s hash of the path: it does
+/// not reveal the address, and stays the same while `key` does, that is until Cantina restarts.
+#[must_use]
+pub fn paired(key: &RandomState, devices: Vec<StoredDevice>) -> Vec<(String, PairedDeviceView)> {
+    let mut paired: Vec<_> = devices
+        .into_iter()
+        .filter(|device| device.paired)
+        .map(|device| {
+            // Without a `Name`, the alias is the address.
+            let name = if device.name.is_some() {
+                device.alias
+            } else {
+                "Unnamed device".to_owned()
+            };
+            let id = format!("{:016x}", key.hash_one(&device.path));
+            (device.path, PairedDeviceView { id, name })
+        })
+        .collect();
+    paired.sort_by(|(_, a), (_, b)| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    paired
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::BluetoothAdapter;
 
@@ -217,11 +254,13 @@ mod linux {
     };
 
     use super::{
-        Action, Observed, Phone, Player, Volume, level_to_avrcp, plan, report, select,
-        volume_report, window_open,
+        Action, Observed, Phone, Player, RandomState, StoredDevice, Volume, level_to_avrcp, paired,
+        plan, report, select, volume_report, window_open,
     };
     use crate::adapters::sleep_or_shutdown;
-    use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
+    use crate::model::{
+        PairedDeviceView, PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel,
+    };
     use crate::source::{BoxFuture, SourceAdapter, SourceCommand, SourceEvent};
 
     const BLUEZ: &str = "org.bluez";
@@ -257,6 +296,8 @@ mod linux {
         fn set_pairable(&self, value: bool) -> zbus::Result<()>;
         #[zbus(property)]
         fn set_pairable_timeout(&self, value: u32) -> zbus::Result<()>;
+        /// Unpairs the device and disconnects it.
+        fn remove_device(&self, device: &OwnedObjectPath) -> zbus::Result<()>;
     }
 
     #[proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
@@ -409,6 +450,8 @@ mod linux {
         target: watch::Sender<Option<Target>>,
         /// When the pairing window closes; `None` once Bluetooth is switched off.
         pairing: watch::Sender<Option<Instant>>,
+        /// Hashes device paths into paired-phone ids.
+        key: RandomState,
     }
 
     impl BluetoothAdapter {
@@ -435,6 +478,7 @@ mod linux {
                 desired,
                 target,
                 pairing,
+                key: RandomState::new(),
             })
         }
     }
@@ -473,6 +517,79 @@ mod linux {
                 _ => Box::pin(phone_command(command, self.target.subscribe())),
             }
         }
+
+        fn paired_devices(&self) -> BoxFuture<'_, Result<Vec<PairedDeviceView>, String>> {
+            Box::pin(async move {
+                let (_, _, devices) = stored_devices().await?;
+                Ok(paired(&self.key, devices)
+                    .into_iter()
+                    .map(|(_, device)| device)
+                    .collect())
+            })
+        }
+
+        fn forget_device(&self, id: String) -> BoxFuture<'_, Result<bool, String>> {
+            Box::pin(async move {
+                let (conn, adapter_path, devices) = stored_devices().await?;
+                let Some((path, _)) = paired(&self.key, devices)
+                    .into_iter()
+                    .find(|(_, device)| device.id == id)
+                else {
+                    return Ok(false);
+                };
+                let path = OwnedObjectPath::try_from(path).map_err(|err| err.to_string())?;
+                Adapter1Proxy::builder(&conn)
+                    .path(adapter_path)
+                    .build()
+                    .await
+                    .map_err(|err| err.to_string())?
+                    .remove_device(&path)
+                    .await
+                    .map_err(|err| format!("forgetting the phone failed: {err}"))?;
+                info!("a paired phone was forgotten");
+                Ok(true)
+            })
+        }
+    }
+
+    /// The first controller and the devices in its store, read on a connection of their own.
+    /// `BlueZ` keeps the store while the controller is off, so this works then too.
+    async fn stored_devices() -> Result<(Connection, OwnedObjectPath, Vec<StoredDevice>), String> {
+        let conn = Connection::system()
+            .await
+            .map_err(|err| format!("system D-Bus: {err}"))?;
+        let managed = ObjectManagerProxy::builder(&conn)
+            .destination(BLUEZ)
+            .path("/")
+            .build()
+            .await
+            .map_err(|err| format!("ObjectManager proxy: {err}"))?
+            .get_managed_objects()
+            .await
+            .map_err(|err| format!("BlueZ not reachable: {err}"))?;
+        let adapter_path = managed
+            .iter()
+            .find_map(|(path, ifaces)| ifaces.contains_key(ADAPTER_IFACE).then_some(path))
+            .ok_or("no Bluetooth controller")?
+            .clone();
+        let prefix = format!("{}/", adapter_path.as_str());
+        let devices = managed
+            .iter()
+            .filter(|(path, _)| path.as_str().starts_with(&prefix))
+            .filter_map(|(path, ifaces)| {
+                let props = ifaces.get(DEVICE_IFACE)?;
+                Some(StoredDevice {
+                    path: path.as_str().to_owned(),
+                    paired: flag(props, "Paired"),
+                    name: props
+                        .get("Name")
+                        .and_then(|val| <&str>::try_from(val).ok())
+                        .map(str::to_owned),
+                    alias: text(props, "Alias").to_owned(),
+                })
+            })
+            .collect();
+        Ok((conn, adapter_path, devices))
     }
 
     /// Moves the reported phone's slider to `level`; nothing to do without one. `BlueZ` reports
@@ -1029,6 +1146,42 @@ mod tests {
             &[Action::ClosePairing]
         );
         assert!(plan(true, false, with_pairing(false, false)).is_empty());
+    }
+
+    #[test]
+    fn paired_phones_are_listed_by_name_with_ids_that_hide_the_address() {
+        let device = |path: &str, paired, name: Option<&str>, alias: &str| StoredDevice {
+            path: path.to_owned(),
+            paired,
+            name: name.map(str::to_owned),
+            alias: alias.to_owned(),
+        };
+        let devices = vec![
+            device("/org/bluez/hci0/dev_AA", true, Some("Pixel"), "Pixel"),
+            device(
+                "/org/bluez/hci0/dev_BB",
+                false,
+                Some("Stranger"),
+                "Stranger",
+            ),
+            device(
+                "/org/bluez/hci0/dev_CC",
+                true,
+                Some("iPhone"),
+                "Kitchen phone",
+            ),
+            device("/org/bluez/hci0/dev_DD", true, None, "DD"),
+        ];
+        let key = RandomState::new();
+        let listed = paired(&key, devices.clone());
+        let names: Vec<_> = listed.iter().map(|(_, d)| d.name.as_str()).collect();
+        // A name set on the Pi wins; a device without a name does not show its address.
+        assert_eq!(names, ["Kitchen phone", "Pixel", "Unnamed device"]);
+        assert_eq!(listed[0].0, "/org/bluez/hci0/dev_CC");
+        assert!(listed.iter().all(|(path, d)| !path.contains(&d.id)));
+        // The same key gives the same ids; another key (a restart) gives others.
+        assert_eq!(paired(&key, devices.clone()), listed);
+        assert_ne!(paired(&RandomState::new(), devices)[0].1.id, listed[0].1.id);
     }
 
     #[test]

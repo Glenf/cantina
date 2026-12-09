@@ -205,6 +205,23 @@ pub struct SourceStatus {
     pub pairing_until: Option<u64>,
 }
 
+/// A phone paired with the Bluetooth Source. Personal data: only behind the Settings session,
+/// never in the player state, and never logged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PairedDeviceView {
+    /// Opaque, not the Bluetooth address; valid until Cantina restarts. What
+    /// `DELETE /api/settings/sources/bluetooth/devices/{id}` takes.
+    pub id: String,
+    pub name: String,
+}
+
+/// Payload of `GET` and `DELETE /api/settings/sources/bluetooth/devices`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PairedDevicesView {
+    /// By name.
+    pub devices: Vec<PairedDeviceView>,
+}
+
 /// Canonical live player state owned by the Coordinator (transport-agnostic).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerState {

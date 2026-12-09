@@ -18,12 +18,12 @@ use crate::device::{self, DeviceView};
 use crate::http::ServerState;
 use crate::http::contract::{
     API_VERSION, API_VERSION_HEADER, ApiAccepted, ApiJson, ApiNoContent, ApiOk, ApiPath,
-    ArtworkPath, MockAvailabilityRequest, PinRequest, PlayerStateView, Problem,
+    ArtworkPath, DevicePath, MockAvailabilityRequest, PinRequest, PlayerStateView, Problem,
     SelectOutputRequest, SelectSourceRequest, ServerInfo, SetPinRequest, SettingsSessionView,
     SourceEnabledRequest, SourcePath, TransportAccepted, TransportRequest, WifiConnectRequest,
     WifiSavedPath, WsEvent, document_problem_status,
 };
-use crate::model::{SourceStatus, VolumePatch, VolumeState};
+use crate::model::{PairedDevicesView, SourceStatus, VolumePatch, VolumeState};
 use crate::output::AudioView;
 use crate::settings::{SettingsError, SettingsPatch, SettingsView};
 use crate::wifi::WifiView;
@@ -695,4 +695,45 @@ pub(super) fn post_pairing_docs(op: TransformOperation<'_>) -> TransformOperatio
         .tag("settings");
     let op = document_problem_status::<401>(op, "No session (unauthorized)");
     document_problem_status::<409>(op, "Bluetooth is switched off (source_unavailable)")
+}
+
+pub(super) async fn get_paired_devices(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<ApiOk<PairedDevicesView>, Problem> {
+    require_session(&state, &headers)?;
+    let devices = state.app.paired_devices().await?;
+    Ok(ApiOk(PairedDevicesView { devices }))
+}
+
+pub(super) fn get_paired_devices_docs(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let op = op
+        .id("getPairedDevices")
+        .summary("List the phones paired with Bluetooth, also while it is off")
+        .tag("settings");
+    let op = document_problem_status::<401>(op, "No session (unauthorized)");
+    document_problem_status::<500>(op, "BlueZ cannot be asked (adapter_failed)")
+}
+
+pub(super) async fn delete_paired_device(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    ApiPath(DevicePath { id }): ApiPath<DevicePath>,
+) -> Result<ApiOk<PairedDevicesView>, Problem> {
+    require_session(&state, &headers)?;
+    let devices = state.app.forget_device(id).await?;
+    Ok(ApiOk(PairedDevicesView { devices }))
+}
+
+pub(super) fn delete_paired_device_docs(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let op = op
+        .id("forgetPairedDevice")
+        .summary(
+            "Forget a paired phone, disconnecting it; it must pair again to connect. Returns the \
+             phones left",
+        )
+        .tag("settings");
+    let op = document_problem_status::<401>(op, "No session (unauthorized)");
+    let op = document_problem_status::<404>(op, "No paired phone has that id (not_found)");
+    document_problem_status::<500>(op, "BlueZ cannot be asked or refused (adapter_failed)")
 }

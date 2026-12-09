@@ -10,8 +10,8 @@ use tracing::{debug, info, warn};
 
 use crate::artwork::ArtworkStore;
 use crate::model::{
-    PlaybackState, PlayerState, SourceId, SourceStatus, TrackMetadata, TransportAction,
-    VolumeLevel, VolumePatch, VolumeState,
+    PairedDeviceView, PlaybackState, PlayerState, SourceId, SourceStatus, TrackMetadata,
+    TransportAction, VolumeLevel, VolumePatch, VolumeState,
 };
 use crate::output::{AudioOutput, OutputView, SelectError};
 use crate::settings::write_atomic;
@@ -35,6 +35,8 @@ pub enum CommandError {
     OutputNotFound,
     /// The Output is known but not connected.
     OutputUnavailable,
+    /// No paired phone has that id.
+    DeviceNotFound,
     CoordinatorClosed,
 }
 
@@ -55,6 +57,7 @@ impl std::fmt::Display for CommandError {
             Self::AdapterFailed(msg) => write!(f, "adapter error: {msg}"),
             Self::OutputNotFound => f.write_str("no audio output has that id"),
             Self::OutputUnavailable => f.write_str("that audio output is not connected"),
+            Self::DeviceNotFound => f.write_str("no paired phone has that id"),
             Self::CoordinatorClosed => f.write_str("coordinator task is not running"),
         }
     }
@@ -99,6 +102,8 @@ pub struct AppHandle {
     request_tx: mpsc::Sender<CoordinatorRequest>,
     event_tx: mpsc::Sender<SourceEvent>,
     artwork: ArtworkStore,
+    /// Asked directly for its paired phones: `BlueZ` owns them, not the Coordinator.
+    bluetooth: Option<Arc<dyn SourceAdapter>>,
 }
 
 impl AppHandle {
@@ -215,6 +220,32 @@ impl AppHandle {
             .map_err(|_| CommandError::CoordinatorClosed)?
     }
 
+    /// The phones paired with Bluetooth, by name. `BlueZ` keeps them while Bluetooth is off too.
+    pub async fn paired_devices(&self) -> Result<Vec<PairedDeviceView>, CommandError> {
+        let Some(bluetooth) = &self.bluetooth else {
+            return Ok(Vec::new());
+        };
+        bluetooth
+            .paired_devices()
+            .await
+            .map_err(CommandError::AdapterFailed)
+    }
+
+    /// Forgets the paired phone `id`, so it must pair again to connect; returns the phones left.
+    pub async fn forget_device(&self, id: String) -> Result<Vec<PairedDeviceView>, CommandError> {
+        let forgotten = match &self.bluetooth {
+            Some(bluetooth) => bluetooth
+                .forget_device(id)
+                .await
+                .map_err(CommandError::AdapterFailed)?,
+            None => false,
+        };
+        if !forgotten {
+            return Err(CommandError::DeviceNotFound);
+        }
+        self.paired_devices().await
+    }
+
     /// Dispatches a transport action to the currently active source and returns the [`SourceId`]
     /// that accepted the action.
     pub async fn send_transport(&self, action: TransportAction) -> Result<SourceId, CommandError> {
@@ -284,6 +315,7 @@ pub fn spawn_coordinator(
         .collect();
 
     let output_changes = output.outside_changes(shutdown.clone());
+    let bluetooth = adapters.get(&SourceId::Bluetooth).cloned();
     let coordinator = Coordinator {
         state: initial_state,
         tracks: BTreeMap::new(),
@@ -307,6 +339,7 @@ pub fn spawn_coordinator(
         request_tx,
         event_tx,
         artwork,
+        bluetooth,
     }
 }
 

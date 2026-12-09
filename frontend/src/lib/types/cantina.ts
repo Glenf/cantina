@@ -26,6 +26,7 @@ export type WifiNetworkView = Schemas['WifiNetworkView'];
 export type AudioView = Schemas['AudioView'];
 export type OutputView = Schemas['OutputView'];
 export type OutputKind = Schemas['OutputKind'];
+export type PairedDevicesView = Schemas['PairedDevicesView'];
 export type SettingsPatch = Schemas['SettingsPatch'];
 
 export interface Envelope<T> {
@@ -227,6 +228,10 @@ function isAudioView(value: unknown): value is AudioView {
   return isObject(value) && 'outputs' in value && Array.isArray(value.outputs);
 }
 
+function isPairedDevicesView(value: unknown): value is PairedDevicesView {
+  return isObject(value) && 'devices' in value && Array.isArray(value.devices);
+}
+
 /** Parses a versioned `{ version, data }` HTTP response envelope. */
 export function parseEnvelope<T>(
   raw: unknown,
@@ -321,4 +326,5 @@ export const guards = {
   isDeviceView,
   isWifiView,
   isAudioView,
+  isPairedDevicesView,
 } as const;

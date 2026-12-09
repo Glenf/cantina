@@ -2818,3 +2818,68 @@ async fn pairing_needs_a_session_and_bluetooth_on_and_shows_in_the_player() {
     let player = read_json::<Envelope<PlayerStateView>>(res).await.data;
     assert_eq!(player.sources.bluetooth.pairing_until, Some(until));
 }
+
+#[tokio::test]
+async fn paired_phones_need_a_session_list_while_off_and_forget_by_id() {
+    use crate::model::PairedDevicesView;
+
+    let artwork = ArtworkStore::new();
+    let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (event_tx, event_rx) = mpsc::channel(64);
+    let (adapters, _mock) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
+    let app = spawn_coordinator(
+        adapters,
+        Arc::new(MockOutput::default()),
+        artwork,
+        VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
+        (event_tx, event_rx),
+        shutdown_rx.clone(),
+    );
+    let router = &build_router(ServerState {
+        app,
+        output: Arc::new(MockOutput::default()),
+        mock: None,
+        shutdown: shutdown_rx,
+        allowed_hosts: Vec::new(),
+        settings: Arc::new(Settings::open(temp_settings_dir()).unwrap()),
+        wifi: crate::wifi::Wifi::system(),
+    })
+    .unwrap();
+    let list = "/api/settings/sources/bluetooth/devices";
+    let forget = "/api/settings/sources/bluetooth/devices/mock-1";
+
+    for (method, uri) in [(Method::GET, list), (Method::DELETE, forget)] {
+        let res = settings_request(router, method, uri, None, None).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            read_json::<Problem>(res).await.code,
+            ProblemCode::Unauthorized
+        );
+    }
+
+    let cookie = settings_login(router).await;
+    let cookie = Some(cookie.as_str());
+    // Bluetooth starts off; BlueZ keeps its paired phones then too.
+    let res = settings_request(router, Method::GET, list, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let names = |view: PairedDevicesView| -> Vec<String> {
+        view.devices.into_iter().map(|d| d.name).collect()
+    };
+    let listed = read_json::<Envelope<PairedDevicesView>>(res).await.data;
+    assert_eq!(names(listed), ["Leia's iPhone", "Pixel 8"]);
+
+    let res = settings_request(router, Method::DELETE, forget, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let left = read_json::<Envelope<PairedDevicesView>>(res).await.data;
+    assert_eq!(names(left), ["Pixel 8"]);
+
+    let res = settings_request(router, Method::DELETE, forget, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json::<Problem>(res).await.code, ProblemCode::NotFound);
+
+    // Personal data stays behind the session: not in the public player state.
+    let res = settings_request(router, Method::GET, "/api/player", None, None).await;
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(!String::from_utf8_lossy(&body).contains("Pixel"));
+}

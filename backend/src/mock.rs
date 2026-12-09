@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
 use crate::artwork::ArtworkStore;
-use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata};
+use crate::model::{PairedDeviceView, PlaybackState, SourceCapabilities, SourceId, TrackMetadata};
 use crate::source::{BoxFuture, SourceAdapter, SourceCommand, SourceEvent};
 
 #[derive(Debug, Clone)]
@@ -34,6 +34,8 @@ pub struct MockSourceAdapter {
     tracks: Vec<TrackMetadata>,
     inner: Mutex<MockSourceInner>,
     events: mpsc::Sender<SourceEvent>,
+    /// Bluetooth's made-up paired phones, so Settings can list and forget them.
+    paired: Mutex<Vec<PairedDeviceView>>,
 }
 
 impl MockSourceAdapter {
@@ -63,9 +65,20 @@ impl MockSourceAdapter {
                 }
             })
             .collect();
+        let paired = if id == SourceId::Bluetooth {
+            [("mock-1", "Leia's iPhone"), ("mock-2", "Pixel 8")]
+                .map(|(id, name)| PairedDeviceView {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                })
+                .to_vec()
+        } else {
+            Vec::new()
+        };
 
         Self {
             id,
+            paired: Mutex::new(paired),
             capabilities,
             tracks,
             inner: Mutex::new(MockSourceInner {
@@ -274,6 +287,28 @@ impl SourceAdapter for MockSourceAdapter {
                 .await;
             Ok(())
         })
+    }
+
+    fn paired_devices(&self) -> BoxFuture<'_, Result<Vec<PairedDeviceView>, String>> {
+        let devices = self
+            .paired
+            .lock()
+            .map(|d| d.clone())
+            .map_err(|err| err.to_string());
+        Box::pin(async move { devices })
+    }
+
+    fn forget_device(&self, id: String) -> BoxFuture<'_, Result<bool, String>> {
+        let forgotten = self
+            .paired
+            .lock()
+            .map(|mut devices| {
+                let before = devices.len();
+                devices.retain(|d| d.id != id);
+                devices.len() < before
+            })
+            .map_err(|err| err.to_string());
+        Box::pin(async move { forgotten })
     }
 }
 

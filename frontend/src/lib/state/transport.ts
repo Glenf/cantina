@@ -1,6 +1,7 @@
 import { guards, parseEnvelope, parseProblem, parseWsEvent } from '#lib/types/cantina.ts';
 import type {
   AudioView,
+  PairedDevicesView,
   DeviceView,
   PlayerState,
   Problem,
@@ -343,6 +344,25 @@ export class HttpWsTransport implements CantinaTransport {
       'POST',
       'Pair a phone',
       guards.isSourceStatus,
+    );
+  }
+
+  async getPairedDevices(): Promise<PairedDevicesView> {
+    return this.#requestJson(
+      '/api/settings/sources/bluetooth/devices',
+      'GET',
+      'Fetch paired phones',
+      guards.isPairedDevicesView,
+    );
+  }
+
+  /** Unpairs a phone; returns the phones left. */
+  async forgetPairedDevice(id: string): Promise<PairedDevicesView> {
+    return this.#requestJson(
+      `/api/settings/sources/bluetooth/devices/${encodeURIComponent(id)}`,
+      'DELETE',
+      'Forget phone',
+      guards.isPairedDevicesView,
     );
   }
 
