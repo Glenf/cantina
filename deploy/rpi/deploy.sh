@@ -172,16 +172,12 @@ fi
 
 # Every ssh and rsync below shares one connection, so the SSH agent signs once (and once more
 # after the reboot) instead of per call; a locked or slow agent cannot fail a later step.
-# ServerAlive ends a dead connection (e.g. the reboot) instead of hanging the next call on it.
+# ControlPersist outlasts the local build between the first ssh and the sync; the exit trap ends it.
+# No ServerAlive: a long build on a busy Pi can stall replies, and keepalives would drop the session.
 MUX_DIR="$(mktemp -d /tmp/cantina-ssh.XXXXXX)" # short path: socket paths max out near 104 bytes
-SSH_MUX="-o ControlMaster=auto -o ControlPath=${MUX_DIR}/sock -o ControlPersist=60 -o ServerAliveInterval=10"
-close_mux() {
-  if [[ -S "${MUX_DIR}/sock" ]]; then
-    command ssh -o "ControlPath=${MUX_DIR}/sock" -O exit -- "${PI_HOST}" 2>/dev/null || true
-  fi
-  rm -rf "${MUX_DIR}"
-}
-trap close_mux EXIT
+SSH_MUX="-o ControlMaster=auto -o ControlPath=${MUX_DIR}/sock -o ControlPersist=15m"
+close_mux() { command ssh -o "ControlPath=${MUX_DIR}/sock" -O exit -- "${PI_HOST}" 2>/dev/null || true; }
+trap 'close_mux; rm -rf "${MUX_DIR}"' EXIT
 # shellcheck disable=SC2086 # SSH_MUX is a list of single-word options
 ssh() { command ssh ${SSH_MUX} "$@"; }
 export RSYNC_RSH="ssh ${SSH_MUX}"
@@ -278,6 +274,7 @@ if [[ "${SETUP}" == "true" ]]; then
   if [[ "${marker}" -eq 0 ]]; then
     echo "==> Rebooting ${PI_HOST}"
     ssh -- "${PI_HOST}" "sudo reboot" || true
+    close_mux # the reboot kills the shared connection; the next call opens a fresh one
     # The marker lives in /run, so its absence means the Pi has rebooted.
     if ! wait_for "${REBOOT_WAIT_SECONDS}" "test ! -e ${REBOOT_MARKER}"; then
       echo "ERROR: ${PI_HOST} did not come back within ${REBOOT_WAIT_SECONDS}s; run --setup again once it is up." >&2
