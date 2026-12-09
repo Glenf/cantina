@@ -20,6 +20,9 @@
   function describeSource(source: SourceId): string {
     const status = sources[source];
     const label = SOURCE_LABELS[source];
+    if (!status.enabled) {
+      return `${label} — Off`;
+    }
     if (!status.available) {
       return `${label} — Offline`;
     }
@@ -39,7 +42,8 @@
       class="source-slot"
       data-source={source}
       data-active={isActive ? 'true' : 'false'}
-      data-available={status.available ? 'true' : 'false'}
+      data-available={status.available && status.enabled ? 'true' : 'false'}
+      style:--source-color="var(--source-{source})"
       {title}
     >
       <span class="source-frame" role="img" aria-label={title}>
@@ -123,8 +127,8 @@
     opacity: 0.46;
   }
 
-  .source-slot[data-active='true'][data-source='airplay'] .source-frame {
-    color: var(--source-airplay);
+  .source-slot[data-active='true'] .source-frame {
+    color: var(--source-color);
   }
 
   .status-indicator {
@@ -186,16 +190,12 @@
     opacity: 0.58;
   }
 
-  .source-strip[data-theme='imperial']
-    .source-slot[data-active='true'][data-source='airplay']
-    .source-frame {
-    background: color-mix(in oklch, var(--source-airplay) 65%, transparent);
+  .source-strip[data-theme='imperial'] .source-slot[data-active='true'] .source-frame {
+    background: color-mix(in oklch, var(--source-color) 65%, transparent);
   }
 
-  .source-strip[data-theme='imperial']
-    .source-slot[data-active='true'][data-source='airplay']
-    .source-badge {
-    background: color-mix(in oklch, var(--source-airplay) 10%, var(--bg-elevated));
+  .source-strip[data-theme='imperial'] .source-slot[data-active='true'] .source-badge {
+    background: color-mix(in oklch, var(--source-color) 10%, var(--bg-elevated));
   }
 
   .source-strip[data-theme='imperial'] .status-indicator {

@@ -20,4 +20,14 @@
     />
     <path d="M12 14.5 17 20.5H7l5-6Z" fill="currentColor" />
   </svg>
+{:else if source === 'bluetooth'}
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="m7 7 10 10-5 5V2l5 5L7 17"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </svg>
 {/if}
