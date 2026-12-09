@@ -222,7 +222,7 @@ Do not log phone names or addresses (GDPR, spec decision).
 Delivers: Settings → Sources lists the paired phones by name, and "forget" removes one so it cannot reconnect without pairing again.
 Boundaries: listing BlueZ `Device1` objects that are paired, `Adapter1.RemoveDevice`, the route, and the list UI. No pairing.
 Closes: 10
-Status: ready
+Status: done (proof: phone check 2026-12-09 by owner: Settings listed the paired phone by name with Forget; forget disconnected it and removed it from BlueZ (0 paired); its reconnect failed; it paired again through the window and the list showed it while the window was open (fix c8d0671). The log line names no phone. HTTP tests cover the session guard and the 404. Screenshot from mock mode.)
 Blocked by: T3
 Waiting on: none
 
