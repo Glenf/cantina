@@ -19,7 +19,7 @@ Boundaries: includes the provisioning steps in `setup.sh` and their seam tests:
 
 Also includes recording whether the phone's AVRCP `Volume` still appears on `MediaTransport1` with hardware volume off. That answers the spec's volume risk early. No backend code, no UI.
 Closes: 1
-Status: blocked
+Status: in progress — automated proof passed; phone check pending (owner) (proof: deploy-setup.test.sh green; on cantina-pi3 after `setup.sh --bluetooth` and a reboot: Powered: no, rfkill soft=0, libspa-0.2-bluetooth ii, mpris-proxy masked, only A2DPSink endpoints and Audio Sink UUID, `bluetoothctl power on`/`off` succeed, all services active)
 Blocked by: none
 Waiting on: owner approval to change cantina-pi3 (research §6, steps 1–2)
 
