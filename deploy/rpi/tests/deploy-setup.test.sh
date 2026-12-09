@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Seam test for deploy.sh (--setup and plain). Runs on the Mac with stubbed ssh, rsync, sleep and build.sh:
+# Seam test for deploy.sh (--setup and plain) and setup.sh --bluetooth. Runs on the Mac with stubbed
+# ssh, rsync, sleep and build.sh (and sudo, apt-get, systemctl and rfkill for setup.sh):
 #   bash deploy/rpi/tests/deploy-setup.test.sh
 set -euo pipefail
 
@@ -142,5 +143,60 @@ log_lacks "rsync -avz --delete"
 : > "${STUB_LOG}"
 deploy pi@other.local < /dev/null || fail "plain deploy with host failed"
 log_has "pi@other.local:/opt/cantina/bin/cantina-server"
+
+# 7. setup.sh --bluetooth: a copy whose /etc/bluetooth points into ${WORK}; sudo runs its command
+#    unprivileged, apt-get, systemctl and rfkill only log.
+for stub in apt-get systemctl rfkill; do
+  # shellcheck disable=SC2016 # expanded by the stub at run time
+  printf '#!/bin/sh\necho "%s $*" >> "${STUB_LOG}"\n' "${stub}" > "${WORK}/bin/${stub}"
+done
+# shellcheck disable=SC2016 # expanded by the stub at run time
+printf '#!/bin/sh\necho "sudo $*" >> "${STUB_LOG}"\nexec "$@"\n' > "${WORK}/bin/sudo"
+chmod +x "${WORK}/bin/"*
+CONF="${WORK}/etc/bluetooth/main.conf"
+bt_setup() {
+  rm -rf "${WORK:?}/rpi" "${WORK:?}/home"
+  mkdir -p "${WORK}/rpi" "${WORK}/home"
+  cp -R "${SRC}/templates" "${WORK}/rpi/"
+  sed "s|/etc/bluetooth/|${WORK}/etc/bluetooth/|g" "${SRC}/setup.sh" > "${WORK}/rpi/setup.sh"
+  : > "${STUB_LOG}"
+  HOME="${WORK}/home" bash "${WORK}/rpi/setup.sh" --bluetooth > "${WORK}/out" 2>&1
+}
+# Order of two logged steps, by first line number.
+before() {
+  local a b
+  a="$(grep -nF -- "$1" "${STUB_LOG}" | head -1 | cut -d: -f1)" || true
+  b="$(grep -nF -- "$2" "${STUB_LOG}" | head -1 | cut -d: -f1)" || true
+  [[ -n "${a}" && -n "${b}" && "${a}" -lt "${b}" ]] || fail "'$1' not before '$2':$(printf '\n'; cat "${STUB_LOG}")"
+}
+
+# 7a. Stock main.conf: AutoEnable=false is in effect before the unblock; package, fragment and mask land.
+mkdir -p "${WORK}/etc/bluetooth"
+printf '[Policy]\n# AutoEnable defines option to enable all controllers when they are found.\n#AutoEnable=true\n\n[AdvMon]\n' > "${CONF}"
+bt_setup || fail "--bluetooth failed: $(cat "${WORK}/out")"
+[[ "$(grep -x 'AutoEnable=.*' "${CONF}")" == AutoEnable=false ]] || fail "main.conf: $(cat "${CONF}")"
+grep -q '^# AutoEnable defines' "${CONF}" || fail "comment line rewritten"
+grep -qx '#AutoEnable=true' "${CONF}.orig" || fail "pristine main.conf not kept"
+log_has "apt-get install -y --no-install-recommends bluez rfkill libspa-0.2-bluetooth"
+# bluetoothd powers the controller on any unblock it sees, so it is stopped around the unblock.
+before "sudo sed" "systemctl stop bluetooth.service"
+before "systemctl stop bluetooth.service" "rfkill unblock bluetooth"
+before "rfkill unblock bluetooth" "systemctl start bluetooth.service"
+log_has "systemctl --user try-restart wireplumber.service"
+cmp -s "${SRC}/templates/wireplumber-51-bluetooth.conf" \
+  "${WORK}/home/.config/wireplumber/wireplumber.conf.d/51-bluetooth.conf" || fail "WirePlumber fragment not installed"
+[[ "$(readlink "${WORK}/home/.config/systemd/user/mpris-proxy.service")" == /dev/null ]] || fail "mpris-proxy not masked"
+
+# 7b. A re-run leaves main.conf and its pristine copy alone.
+cp "${CONF}" "${WORK}/main.conf.after"
+bt_setup || fail "--bluetooth re-run failed: $(cat "${WORK}/out")"
+cmp -s "${CONF}" "${WORK}/main.conf.after" || fail "re-run changed main.conf"
+log_lacks "sudo sed"
+grep -qx '#AutoEnable=true' "${CONF}.orig" || fail "re-run overwrote the pristine main.conf"
+
+# 7c. A main.conf with no AutoEnable line stops before the unblock.
+printf '[Policy]\n' > "${CONF}"
+if bt_setup; then fail "--bluetooth passed without an AutoEnable line"; fi
+log_lacks "rfkill unblock"
 
 echo PASS
