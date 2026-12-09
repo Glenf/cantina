@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { cantina } from '#lib/state/cantina.svelte.ts';
-  import type { SourceStatus } from '#lib/types/cantina.ts';
+  import type { PairedDevicesView } from '#lib/types/cantina.ts';
   import { settingsStore } from '#lib/state/settings.svelte.ts';
   import { CantinaRequestError, errorMessage, HttpWsTransport } from '#lib/state/transport.ts';
   import Button from '#lib/ui/Button.svelte';
+  import Confirm from '#lib/ui/Confirm.svelte';
   import Row from '#lib/ui/Row.svelte';
   import Section from '#lib/ui/Section.svelte';
   import Switch from '#lib/ui/Switch.svelte';
@@ -37,8 +39,31 @@
     return () => clearInterval(timer);
   });
 
+  type PairedDevice = PairedDevicesView['devices'][number];
+  /** `null` until the first list arrives. */
+  let devices = $state<ReadonlyArray<PairedDevice> | null>(null);
+  /** The phone waiting for the person to confirm forgetting it. */
+  let confirming = $state<PairedDevice | null>(null);
+  const pairingOpen = $derived(pairingLeft > 0);
+
+  // Loads the list on arrival and again when a pairing window closes, when a new phone shows.
+  $effect(() => {
+    if (!pairingOpen) {
+      untrack(() => void loadDevices());
+    }
+  });
+
+  function loadDevices(): Promise<void> {
+    return run(async () => (devices = (await api.getPairedDevices()).devices));
+  }
+
+  function forget(device: PairedDevice): Promise<void> {
+    confirming = null;
+    return run(async () => (devices = (await api.forgetPairedDevice(device.id)).devices));
+  }
+
   /** Runs a Settings request; a lost session sends the user back to the PIN. */
-  async function run(request: () => Promise<SourceStatus>): Promise<void> {
+  async function run<T>(request: () => Promise<T>): Promise<void> {
     switching = true;
     failure = '';
     try {
@@ -121,10 +146,42 @@
       </Button>
     {/if}
   </Row>
+  {#each devices ?? [] as device (device.id)}
+    <Row label={device.name} description="Paired phone">
+      <Button
+        variant="link"
+        size="sm"
+        disabled={switching}
+        ariaLabel="Forget {device.name}"
+        onclick={() => {
+          confirming = device;
+        }}
+      >
+        Forget
+      </Button>
+    </Row>
+  {:else}
+    <Row
+      label="Paired phones"
+      description={devices === null ? 'Loading…' : 'No phone has paired with Cantina.'}
+    >
+      <span></span>
+    </Row>
+  {/each}
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
 </Section>
+
+<Confirm
+  open={confirming !== null}
+  title="Forget this phone?"
+  description={`“${confirming?.name ?? ''}” disconnects and must pair again to play through Cantina.`}
+  confirmLabel="Forget"
+  danger
+  onConfirm={() => confirming && void forget(confirming)}
+  onCancel={() => (confirming = null)}
+/>
 
 <style>
   .status {

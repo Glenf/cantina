@@ -212,6 +212,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/settings/sources/bluetooth/devices": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** List the phones paired with Bluetooth, also while it is off */
+        readonly get: operations["getPairedDevices"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/settings/sources/bluetooth/devices/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** Forget a paired phone, disconnecting it; it must pair again to connect. Returns the phones left */
+        readonly delete: operations["forgetPairedDevice"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/settings/sources/bluetooth/pairing": {
         readonly parameters: {
             readonly query?: never;
@@ -313,6 +347,11 @@ export interface components {
              */
             readonly usage_percent: number | null;
         };
+        /** @description Path parameter for `DELETE /api/settings/sources/bluetooth/devices/{id}`. */
+        readonly DevicePath: {
+            /** @description A paired phone's id from `GET /api/settings/sources/bluetooth/devices`. */
+            readonly id: string;
+        };
         /** @description Payload of `GET /api/settings/device`. Sizes are in bytes. */
         readonly DeviceView: {
             readonly board: components["schemas"]["BoardView"];
@@ -342,6 +381,11 @@ export interface components {
         /** @description Uniform versioned JSON envelope for HTTP success responses. */
         readonly Envelope_for_DeviceView: {
             readonly data: components["schemas"]["DeviceView"];
+            readonly version: string;
+        };
+        /** @description Uniform versioned JSON envelope for HTTP success responses. */
+        readonly Envelope_for_PairedDevicesView: {
+            readonly data: components["schemas"]["PairedDevicesView"];
             readonly version: string;
         };
         /** @description Uniform versioned JSON envelope for HTTP success responses. */
@@ -426,6 +470,23 @@ export interface components {
             readonly id: string;
             readonly kind: components["schemas"]["OutputKind"];
             readonly label: string;
+        };
+        /** @description Payload of `GET` and `DELETE /api/settings/sources/bluetooth/devices`. */
+        readonly PairedDevicesView: {
+            /** @description By name. */
+            readonly devices: readonly components["schemas"]["PairedDeviceView"][];
+        };
+        /**
+         * @description A phone paired with the Bluetooth Source. Personal data: only behind the Settings session,
+         *      never in the player state, and never logged.
+         */
+        readonly PairedDeviceView: {
+            /**
+             * @description Opaque, not the Bluetooth address; valid until Cantina restarts. What
+             *      `DELETE /api/settings/sources/bluetooth/devices/{id}` takes.
+             */
+            readonly id: string;
+            readonly name: string;
         };
         /** @description Request body for `POST /api/settings/session`. */
         readonly PinRequest: {
@@ -1445,6 +1506,121 @@ export interface operations {
                 };
             };
             /** @description The choice could not be saved (internal_error) */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly default: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getPairedDevices: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Uniform versioned JSON envelope for HTTP success responses. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_for_PairedDevicesView"];
+                };
+            };
+            /** @description No session (unauthorized) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description BlueZ cannot be asked (adapter_failed) */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly default: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly forgetPairedDevice: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description A paired phone's id from `GET /api/settings/sources/bluetooth/devices`. */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Uniform versioned JSON envelope for HTTP success responses. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_for_PairedDevicesView"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session (unauthorized) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No paired phone has that id (not_found) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description BlueZ cannot be asked or refused (adapter_failed) */
             readonly 500: {
                 headers: {
                     readonly [name: string]: unknown;

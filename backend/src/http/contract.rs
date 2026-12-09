@@ -409,7 +409,9 @@ impl From<CommandError> for Problem {
             ),
             CommandError::NotSwitchable(_) => Self::conflict(err.to_string()),
             CommandError::StorageFailed(_) => Self::internal(err.to_string()),
-            CommandError::OutputNotFound => Self::not_found(err.to_string()),
+            CommandError::OutputNotFound | CommandError::DeviceNotFound => {
+                Self::not_found(err.to_string())
+            }
             CommandError::OutputUnavailable => Self::new(
                 StatusCode::CONFLICT,
                 ProblemCode::OutputUnavailable,
@@ -664,6 +666,13 @@ pub struct SourcePath {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub struct WifiSavedPath {
     /// The `NetworkManager` connection UUID.
+    pub id: String,
+}
+
+/// Path parameter for `DELETE /api/settings/sources/bluetooth/devices/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+pub struct DevicePath {
+    /// A paired phone's id from `GET /api/settings/sources/bluetooth/devices`.
     pub id: String,
 }
 

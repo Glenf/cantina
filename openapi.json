@@ -959,6 +959,141 @@
         }
       }
     },
+    "/api/settings/sources/bluetooth/devices": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "List the phones paired with Bluetooth, also while it is off",
+        "operationId": "getPairedDevices",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_PairedDevicesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "BlueZ cannot be asked (adapter_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/sources/bluetooth/devices/{id}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Forget a paired phone, disconnecting it; it must pair again to connect. Returns the phones left",
+        "operationId": "forgetPairedDevice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "description": "A paired phone's id from `GET /api/settings/sources/bluetooth/devices`.",
+            "required": true,
+            "schema": {
+              "description": "A paired phone's id from `GET /api/settings/sources/bluetooth/devices`.",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_PairedDevicesView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No paired phone has that id (not_found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "BlueZ cannot be asked or refused (adapter_failed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/wifi": {
       "get": {
         "tags": [
@@ -1324,6 +1459,19 @@
           "usage_percent"
         ]
       },
+      "DevicePath": {
+        "description": "Path parameter for `DELETE /api/settings/sources/bluetooth/devices/{id}`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "A paired phone's id from `GET /api/settings/sources/bluetooth/devices`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
       "DeviceView": {
         "description": "Payload of `GET /api/settings/device`. Sizes are in bytes.",
         "type": "object",
@@ -1434,6 +1582,22 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/DeviceView"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "data"
+        ]
+      },
+      "Envelope_for_PairedDevicesView": {
+        "description": "Uniform versioned JSON envelope for HTTP success responses.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PairedDevicesView"
           },
           "version": {
             "type": "string"
@@ -1724,6 +1888,39 @@
           "id",
           "kind",
           "label"
+        ]
+      },
+      "PairedDeviceView": {
+        "description": "A phone paired with the Bluetooth Source. Personal data: only behind the Settings session,\n never in the player state, and never logged.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Opaque, not the Bluetooth address; valid until Cantina restarts. What\n `DELETE /api/settings/sources/bluetooth/devices/{id}` takes.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "PairedDevicesView": {
+        "description": "Payload of `GET` and `DELETE /api/settings/sources/bluetooth/devices`.",
+        "type": "object",
+        "properties": {
+          "devices": {
+            "description": "By name.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PairedDeviceView"
+            }
+          }
+        },
+        "required": [
+          "devices"
         ]
       },
       "PinRequest": {

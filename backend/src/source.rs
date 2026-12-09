@@ -2,7 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Instant;
 
-use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
+use crate::model::{
+    PairedDeviceView, PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel,
+};
 
 /// Boxed future helper for object-safe async source adapters.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -78,4 +80,16 @@ pub trait SourceAdapter: Send + Sync + std::fmt::Debug {
 
     /// Dispatches a control command to the underlying receiver daemon.
     fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>>;
+
+    /// The phones paired with this Source, by name. Only Bluetooth has any.
+    fn paired_devices(&self) -> BoxFuture<'_, Result<Vec<PairedDeviceView>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Unpairs the phone `id` from [`Self::paired_devices`], disconnecting it; `Ok(false)` when no
+    /// paired phone has that id.
+    fn forget_device(&self, id: String) -> BoxFuture<'_, Result<bool, String>> {
+        let _ = id;
+        Box::pin(async { Ok(false) })
+    }
 }

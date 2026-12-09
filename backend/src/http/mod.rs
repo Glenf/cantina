@@ -125,6 +125,20 @@ fn build_api_routes(include_mock_routes: bool) -> ApiRouter<ServerState> {
             post_with(handlers::post_pairing, handlers::post_pairing_docs),
         )
         .api_route(
+            "/api/settings/sources/bluetooth/devices",
+            get_with(
+                handlers::get_paired_devices,
+                handlers::get_paired_devices_docs,
+            ),
+        )
+        .api_route(
+            "/api/settings/sources/bluetooth/devices/{id}",
+            delete_with(
+                handlers::delete_paired_device,
+                handlers::delete_paired_device_docs,
+            ),
+        )
+        .api_route(
             "/api/settings/wifi",
             get_with(handlers::get_wifi, handlers::get_wifi_docs),
         )
