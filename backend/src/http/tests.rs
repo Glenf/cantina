@@ -2804,6 +2804,29 @@ async fn pairing_needs_a_session_and_bluetooth_on_and_shows_in_the_player() {
     let bluetooth = "/api/settings/sources/bluetooth";
     let res = settings_request(router, Method::PUT, bluetooth, cookie, on).await;
     assert_eq!(res.status(), StatusCode::OK);
+
+    // On, but no controller: no phone could find Cantina, so no window either.
+    let res = settings_request(router, Method::POST, uri, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        read_json::<Problem>(res).await.code,
+        ProblemCode::SourceUnavailable
+    );
+
+    let mut rx = fixture.app.subscribe();
+    fixture
+        .app
+        .event_sender()
+        .send(SourceEvent::AvailabilityChanged {
+            source: SourceId::Bluetooth,
+            available: true,
+            capabilities: SourceCapabilities::default(),
+        })
+        .await
+        .unwrap();
+    while !rx.borrow_and_update().sources[&SourceId::Bluetooth].available {
+        rx.changed().await.unwrap();
+    }
     let res = settings_request(router, Method::POST, uri, cookie, None).await;
     assert_eq!(res.status(), StatusCode::OK);
     let status = read_json::<Envelope<SourceStatus>>(res).await.data;

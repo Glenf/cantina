@@ -141,7 +141,7 @@
     {:else}
       <Button
         size="sm"
-        disabled={switching || bluetooth?.enabled !== true}
+        disabled={switching || bluetooth?.enabled !== true || !bluetooth.available}
         onclick={() => run(() => api.openBluetoothPairing())}
       >
         Pair a phone

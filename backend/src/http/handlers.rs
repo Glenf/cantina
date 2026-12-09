@@ -673,7 +673,7 @@ pub(super) fn put_source_enabled_docs(op: TransformOperation<'_>) -> TransformOp
         .summary("Enable or disable a Source; the choice is kept across restarts")
         .tag("settings");
     let op = document_problem_status::<401>(op, "No session (unauthorized)");
-    let op = document_problem_status::<409>(op, "The Source cannot be switched off (conflict)");
+    let op = document_problem_status::<409>(op, "The Source cannot be disabled (conflict)");
     document_problem_status::<500>(op, "The choice could not be saved (internal_error)")
 }
 
@@ -694,7 +694,10 @@ pub(super) fn post_pairing_docs(op: TransformOperation<'_>) -> TransformOperatio
         )
         .tag("settings");
     let op = document_problem_status::<401>(op, "No session (unauthorized)");
-    document_problem_status::<409>(op, "Bluetooth is switched off (source_unavailable)")
+    document_problem_status::<409>(
+        op,
+        "Bluetooth is disabled or unavailable (source_unavailable)",
+    )
 }
 
 pub(super) async fn get_paired_devices(
