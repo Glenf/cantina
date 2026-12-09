@@ -19,7 +19,7 @@ Boundaries: includes the provisioning steps in `setup.sh` and their seam tests:
 
 Also includes recording whether the phone's AVRCP `Volume` still appears on `MediaTransport1` with hardware volume off. That answers the spec's volume risk early. No backend code, no UI.
 Closes: 1
-Status: in progress — automated proof passed; phone check pending (owner) (proof: deploy-setup.test.sh green; on cantina-pi3 after `setup.sh --bluetooth` and a reboot: Powered: no, rfkill soft=0, libspa-0.2-bluetooth ii, mpris-proxy masked, only A2DPSink endpoints and Audio Sink UUID, `bluetoothctl power on`/`off` succeed, all services active)
+Status: done (proof: automated checks as before; phone check 2026-12-09 by owner: hidden while off, Just Works pairing, SBC audio heard on 3.5 mm, stream volume stays 1.00, MediaTransport1.Volume present and follows the phone (127 → 31) without changing loudness; power off disconnects the phone)
 Blocked by: none
 Waiting on: owner approval to change cantina-pi3 (research §6, steps 1–2)
 
@@ -163,7 +163,7 @@ Boundaries: AVRCP absolute volume through `MediaTransport1.Volume`, mapped like 
 Closes: 9
 Status: blocked
 Blocked by: T4
-Waiting on: T1's finding on whether AVRCP `Volume` exists with hardware volume off
+Waiting on: none (T1: AVRCP `Volume` present and follows the phone with hardware volume off)
 
 ### Acceptance check
 On cantina-pi3, the phone's volume buttons move the UI's master slider. The UI slider moves the phone's slider. `wpctl get-volume` on the Bluetooth stream reads 1.00 throughout.
