@@ -468,6 +468,10 @@ mod linux {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one D-Bus session loop; split when it next changes"
+    )]
     async fn monitor_once(
         config: &AirPlayConfig,
         artwork: &ArtworkStore,
