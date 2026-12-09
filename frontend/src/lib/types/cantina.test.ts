@@ -16,8 +16,17 @@ const SAMPLE_PLAYER_STATE = {
   sources: {
     airplay: {
       available: true,
+      enabled: true,
+      can_disable: false,
       state: 'playing',
       capabilities: { can_play_pause: true, can_next: false, can_previous: false },
+    },
+    bluetooth: {
+      available: true,
+      enabled: false,
+      can_disable: true,
+      state: 'stopped',
+      capabilities: { can_play_pause: true, can_next: true, can_previous: true },
     },
   },
 };
@@ -51,7 +60,7 @@ describe('wire contract decoders', () => {
         JSON.stringify({
           event: 'state',
           version: '1.0',
-          data: { ...SAMPLE_PLAYER_STATE, active_source: 'bluetooth' },
+          data: { ...SAMPLE_PLAYER_STATE, active_source: 'spotify' },
         }),
       ),
     ).toBeNull();
@@ -67,6 +76,29 @@ describe('wire contract decoders', () => {
         }),
       ),
     ).toBeNull();
+    expect(
+      parseWsEvent(
+        JSON.stringify({
+          event: 'state',
+          version: '1.0',
+          data: {
+            ...SAMPLE_PLAYER_STATE,
+            sources: { airplay: SAMPLE_PLAYER_STATE.sources.airplay },
+          },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('accepts Bluetooth as a Source', () => {
+    const state = parseWsEvent(
+      JSON.stringify({
+        event: 'state',
+        version: '1.0',
+        data: { ...SAMPLE_PLAYER_STATE, active_source: 'bluetooth' },
+      }),
+    );
+    expect(state?.event === 'state' && state.data.active_source).toBe('bluetooth');
   });
 
   it('parses versioned HTTP envelopes and RFC 9457 Problem payloads', () => {

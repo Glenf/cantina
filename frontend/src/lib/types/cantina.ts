@@ -33,10 +33,11 @@ export interface Envelope<T> {
   readonly data: T;
 }
 
-export const SOURCE_ORDER: ReadonlyArray<SourceId> = ['airplay'];
+export const SOURCE_ORDER: ReadonlyArray<SourceId> = ['airplay', 'bluetooth'];
 
 export const SOURCE_LABELS: Readonly<Record<SourceId, string>> = {
   airplay: 'AirPlay',
+  bluetooth: 'Bluetooth',
 };
 
 const PROBLEM_CODES: Readonly<Record<ProblemCode, true>> = {
@@ -62,6 +63,7 @@ const PROBLEM_CODES: Readonly<Record<ProblemCode, true>> = {
 
 const SOURCE_IDS: Readonly<Record<SourceId, true>> = {
   airplay: true,
+  bluetooth: true,
 };
 
 const PLAYBACK_STATES: Readonly<Record<PlaybackState, true>> = {
@@ -122,9 +124,13 @@ function isSourceStatus(value: unknown): value is SourceStatus {
   return (
     isObject(value) &&
     'available' in value &&
+    'enabled' in value &&
+    'can_disable' in value &&
     'state' in value &&
     'capabilities' in value &&
     typeof value.available === 'boolean' &&
+    typeof value.enabled === 'boolean' &&
+    typeof value.can_disable === 'boolean' &&
     isPlaybackState(value.state) &&
     isObject(value.capabilities) &&
     'can_play_pause' in value.capabilities &&
@@ -150,7 +156,9 @@ function isPlayerState(value: unknown): value is PlayerState {
     'sources' in value &&
     isObject(value.sources) &&
     'airplay' in value.sources &&
-    isSourceStatus(value.sources.airplay)
+    isSourceStatus(value.sources.airplay) &&
+    'bluetooth' in value.sources &&
+    isSourceStatus(value.sources.bluetooth)
   );
 }
 
@@ -304,6 +312,7 @@ export function parseProblem(raw: unknown): Problem | null {
 export const guards = {
   isServerInfo,
   isPlayerState,
+  isSourceStatus,
   isVolumeState,
   isSettingsSession,
   isSettingsView,

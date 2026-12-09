@@ -20,10 +20,10 @@ use crate::http::contract::{
     API_VERSION, API_VERSION_HEADER, ApiAccepted, ApiJson, ApiNoContent, ApiOk, ApiPath,
     ArtworkPath, MockAvailabilityRequest, PinRequest, PlayerStateView, Problem,
     SelectOutputRequest, SelectSourceRequest, ServerInfo, SetPinRequest, SettingsSessionView,
-    SourcePath, TransportAccepted, TransportRequest, WifiConnectRequest, WifiSavedPath, WsEvent,
-    document_problem_status,
+    SourceEnabledRequest, SourcePath, TransportAccepted, TransportRequest, WifiConnectRequest,
+    WifiSavedPath, WsEvent, document_problem_status,
 };
-use crate::model::{VolumePatch, VolumeState};
+use crate::model::{SourceStatus, VolumePatch, VolumeState};
 use crate::output::AudioView;
 use crate::settings::{SettingsError, SettingsPatch, SettingsView};
 use crate::wifi::WifiView;
@@ -654,4 +654,25 @@ pub(super) fn put_audio_docs(op: TransformOperation<'_>) -> TransformOperation<'
         op,
         "PipeWire cannot be asked or did not switch (adapter_failed)",
     )
+}
+
+pub(super) async fn put_source_enabled(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    ApiPath(path): ApiPath<SourcePath>,
+    ApiJson(body): ApiJson<SourceEnabledRequest>,
+) -> Result<ApiOk<SourceStatus>, Problem> {
+    require_session(&state, &headers)?;
+    let status = state.app.set_enabled(path.source, body.enabled).await?;
+    Ok(ApiOk(status))
+}
+
+pub(super) fn put_source_enabled_docs(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let op = op
+        .id("putSourceEnabled")
+        .summary("Enable or disable a Source; the choice is kept across restarts")
+        .tag("settings");
+    let op = document_problem_status::<401>(op, "No session (unauthorized)");
+    let op = document_problem_status::<409>(op, "The Source cannot be switched off (conflict)");
+    document_problem_status::<500>(op, "The choice could not be saved (internal_error)")
 }

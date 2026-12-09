@@ -110,6 +110,13 @@ fn build_api_routes(include_mock_routes: bool) -> ApiRouter<ServerState> {
                 .put_with(handlers::put_audio, handlers::put_audio_docs),
         )
         .api_route(
+            "/api/settings/sources/{source}",
+            put_with(
+                handlers::put_source_enabled,
+                handlers::put_source_enabled_docs,
+            ),
+        )
+        .api_route(
             "/api/settings/wifi",
             get_with(handlers::get_wifi, handlers::get_wifi_docs),
         )

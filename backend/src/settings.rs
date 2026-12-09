@@ -313,7 +313,7 @@ impl Settings {
 /// Replaces `path` with `bytes` at mode 0600. The temporary file sits in the same directory, so
 /// the rename swaps the file whole: a reader sees the old content or the new, never a partial
 /// file. `create_new` won't follow a link or reuse a leftover file with another mode.
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(write_tmp(path, bytes)?, path)
 }
 

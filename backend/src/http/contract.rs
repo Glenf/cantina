@@ -392,7 +392,7 @@ impl From<CommandError> for Problem {
                 ProblemCode::NoActiveSource,
                 err.to_string(),
             ),
-            CommandError::SourceUnavailable(_) => Self::new(
+            CommandError::SourceUnavailable(_) | CommandError::SourceDisabled(_) => Self::new(
                 StatusCode::CONFLICT,
                 ProblemCode::SourceUnavailable,
                 err.to_string(),
@@ -407,6 +407,8 @@ impl From<CommandError> for Problem {
                 ProblemCode::AdapterFailed,
                 err.to_string(),
             ),
+            CommandError::NotSwitchable(_) => Self::conflict(err.to_string()),
+            CommandError::StorageFailed(_) => Self::internal(err.to_string()),
             CommandError::OutputNotFound => Self::not_found(err.to_string()),
             CommandError::OutputUnavailable => Self::new(
                 StatusCode::CONFLICT,
@@ -596,6 +598,7 @@ impl From<&TrackMetadata> for TrackView {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct SourcesView {
     pub airplay: SourceStatus,
+    pub bluetooth: SourceStatus,
 }
 
 /// Wire projection of [`PlayerState`] returned by `GET /api/player`, `PUT /api/player/source`,
@@ -611,17 +614,15 @@ pub struct PlayerStateView {
 
 impl From<&PlayerState> for PlayerStateView {
     fn from(state: &PlayerState) -> Self {
+        let status = |id| state.sources.get(&id).cloned().unwrap_or_default();
         Self {
             active_source: state.active_source,
             playback: state.playback,
             track: state.track.as_ref().map(TrackView::from),
             volume: state.volume,
             sources: SourcesView {
-                airplay: state
-                    .sources
-                    .get(&SourceId::Airplay)
-                    .cloned()
-                    .unwrap_or_default(),
+                airplay: status(SourceId::Airplay),
+                bluetooth: status(SourceId::Bluetooth),
             },
         }
     }
@@ -653,7 +654,7 @@ pub struct ArtworkPath {
     pub hash: String,
 }
 
-/// Path parameter for `/api/mock/*/{source}` routes.
+/// Path parameter for routes about one Source, such as `PUT /api/settings/sources/{source}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 pub struct SourcePath {
     pub source: SourceId,
@@ -671,6 +672,12 @@ pub struct WifiSavedPath {
 pub struct SelectOutputRequest {
     /// The Output's `id`, as listed by `GET /api/settings/audio`.
     pub output: String,
+}
+
+/// Request body for `PUT /api/settings/sources/{source}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceEnabledRequest {
+    pub enabled: bool,
 }
 
 /// Request body for `PUT /api/mock/sources/{source}/availability`.

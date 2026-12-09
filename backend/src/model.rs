@@ -13,17 +13,19 @@ use crate::artwork::ArtworkKey;
 #[serde(rename_all = "lowercase")]
 pub enum SourceId {
     Airplay,
+    Bluetooth,
 }
 
 impl SourceId {
     /// All known sources in canonical display order.
-    pub const ALL: [Self; 1] = [Self::Airplay];
+    pub const ALL: [Self; 2] = [Self::Airplay, Self::Bluetooth];
 
     /// Stable lowercase identifier used in paths, keys, and logs.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Airplay => "airplay",
+            Self::Bluetooth => "bluetooth",
         }
     }
 }
@@ -188,10 +190,14 @@ pub struct SourceCapabilities {
     pub can_previous: bool,
 }
 
-/// Per-source availability, playback state, and capabilities.
+/// Per-source availability, enabled flag, playback state, and capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct SourceStatus {
     pub available: bool,
+    /// Whether the Source may accept audio at all; a Source with no adapter is never enabled.
+    pub enabled: bool,
+    /// Whether a Settings user may switch `enabled`; a Source that cannot is always enabled.
+    pub can_disable: bool,
     pub state: PlaybackState,
     pub capabilities: SourceCapabilities,
 }

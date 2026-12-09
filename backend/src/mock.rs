@@ -46,6 +46,7 @@ impl MockSourceAdapter {
     ) -> Self {
         let badge = match id {
             SourceId::Airplay => "AIRPLAY 2",
+            SourceId::Bluetooth => "BLUETOOTH",
         };
         let tracks = specs
             .iter()
@@ -186,8 +187,8 @@ impl MockSourceAdapter {
 }
 
 impl SourceAdapter for MockSourceAdapter {
-    fn id(&self) -> SourceId {
-        self.id
+    fn can_disable(&self) -> bool {
+        self.id == SourceId::Bluetooth
     }
 
     fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
@@ -231,7 +232,12 @@ impl SourceAdapter for MockSourceAdapter {
                             guard.state = PlaybackState::Playing;
                         }
                     }
-                    SourceCommand::SetVolume(_) => return Ok(()),
+                    SourceCommand::SetVolume(_) | SourceCommand::SetEnabled(true) => return Ok(()),
+                    // Like a phone being disconnected.
+                    SourceCommand::SetEnabled(false) => {
+                        guard.state = PlaybackState::Stopped;
+                        guard.position_ms = 0;
+                    }
                     SourceCommand::PauseOrDrop => {
                         guard.state = if self.id == SourceId::Airplay {
                             PlaybackState::Stopped
@@ -313,12 +319,31 @@ const AIRPLAY_MOCK_TRACKS: [MockTrackSpec; 2] = [
     },
 ];
 
+const BLUETOOTH_MOCK_TRACKS: [MockTrackSpec; 2] = [
+    MockTrackSpec {
+        title: "Teardrop",
+        artist: "Massive Attack",
+        album: "Mezzanine",
+        duration_ms: 330_000,
+        accent_a: "#818cf8",
+        accent_b: "#1e1b4b",
+    },
+    MockTrackSpec {
+        title: "Glory Box",
+        artist: "Portishead",
+        album: "Dummy",
+        duration_ms: 306_000,
+        accent_a: "#6366f1",
+        accent_b: "#111827",
+    },
+];
+
 /// Builds the simulated sources, returns both `SourceAdapter` map and `MockController`,
 /// and spawns initial readiness + 1s progress ticker bound to `shutdown`.
 #[must_use]
 pub fn build_mock_sources(
     artwork: &ArtworkStore,
-    events: mpsc::Sender<SourceEvent>,
+    events: &mpsc::Sender<SourceEvent>,
     mut shutdown: watch::Receiver<bool>,
 ) -> (BTreeMap<SourceId, Arc<dyn SourceAdapter>>, MockController) {
     // AirPlay mirrors real-world DACP senders that support play/pause but not remote skip.
@@ -328,21 +353,30 @@ pub fn build_mock_sources(
         can_previous: false,
     };
 
-    let airplay = Arc::new(MockSourceAdapter::new(
-        SourceId::Airplay,
-        airplay_caps,
-        &AIRPLAY_MOCK_TRACKS,
-        artwork,
-        events,
-    ));
+    // AVRCP phones offer the full transport.
+    let bluetooth_caps = SourceCapabilities {
+        can_play_pause: true,
+        can_next: true,
+        can_previous: true,
+    };
 
-    let mut concrete = BTreeMap::new();
-    concrete.insert(SourceId::Airplay, Arc::clone(&airplay));
+    let sources: BTreeMap<SourceId, Arc<MockSourceAdapter>> = [
+        (SourceId::Airplay, airplay_caps, &AIRPLAY_MOCK_TRACKS),
+        (SourceId::Bluetooth, bluetooth_caps, &BLUETOOTH_MOCK_TRACKS),
+    ]
+    .into_iter()
+    .map(|(id, caps, tracks)| {
+        let adapter = MockSourceAdapter::new(id, caps, tracks, artwork, events.clone());
+        (id, Arc::new(adapter))
+    })
+    .collect();
 
     let mut dyn_map: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
-    dyn_map.insert(SourceId::Airplay, airplay);
+    for (&id, adapter) in &sources {
+        dyn_map.insert(id, adapter.clone());
+    }
 
-    let controller = MockController { sources: concrete };
+    let controller = MockController { sources };
 
     let init_controller = controller.clone();
     tokio::spawn(async move {

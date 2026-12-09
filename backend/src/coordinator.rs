@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::artwork::ArtworkStore;
 use crate::model::{
-    PlaybackState, PlayerState, SourceId, TrackMetadata, TransportAction, VolumeLevel, VolumePatch,
-    VolumeState,
+    PlaybackState, PlayerState, SourceId, SourceStatus, TrackMetadata, TransportAction,
+    VolumeLevel, VolumePatch, VolumeState,
 };
 use crate::output::{AudioOutput, OutputView, SelectError};
+use crate::settings::write_atomic;
 use crate::source::{SourceAdapter, SourceCommand, SourceEvent};
 
 /// Error returned when a user operation cannot be fulfilled.
@@ -19,6 +22,12 @@ pub enum CommandError {
     EmptyVolumePatch,
     NoActiveSource,
     SourceUnavailable(SourceId),
+    /// The Source is disabled, so it cannot be selected.
+    SourceDisabled(SourceId),
+    /// The Source cannot be disabled, so its enabled state cannot change.
+    NotSwitchable(SourceId),
+    /// The enabled state could not be saved; nothing changed.
+    StorageFailed(String),
     UnsupportedCapability(&'static str),
     AdapterFailed(String),
     /// No Output has that id.
@@ -36,6 +45,9 @@ impl std::fmt::Display for CommandError {
             }
             Self::NoActiveSource => f.write_str("no active audio source"),
             Self::SourceUnavailable(source) => write!(f, "source '{source}' is unavailable"),
+            Self::SourceDisabled(source) => write!(f, "source '{source}' is disabled"),
+            Self::NotSwitchable(source) => write!(f, "source '{source}' cannot be switched off"),
+            Self::StorageFailed(msg) => write!(f, "saving the enabled sources failed: {msg}"),
             Self::UnsupportedCapability(cap) => {
                 write!(f, "active source does not support '{cap}'")
             }
@@ -65,6 +77,11 @@ enum CoordinatorRequest {
     SelectOutput {
         id: String,
         reply: oneshot::Sender<Result<Vec<OutputView>, CommandError>>,
+    },
+    SetEnabled {
+        source: SourceId,
+        enabled: bool,
+        reply: oneshot::Sender<Result<SourceStatus, CommandError>>,
     },
 }
 
@@ -156,6 +173,28 @@ impl AppHandle {
             .map_err(|_| CommandError::CoordinatorClosed)?
     }
 
+    /// Enables or disables a Source that can be disabled, saves the choice, and returns its
+    /// status. Disabling the active Source clears it.
+    pub async fn set_enabled(
+        &self,
+        source: SourceId,
+        enabled: bool,
+    ) -> Result<SourceStatus, CommandError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.request_tx
+            .send(CoordinatorRequest::SetEnabled {
+                source,
+                enabled,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?;
+
+        reply_rx
+            .await
+            .map_err(|_| CommandError::CoordinatorClosed)?
+    }
+
     /// Dispatches a transport action to the currently active source and returns the [`SourceId`]
     /// that accepted the action.
     pub async fn send_transport(&self, action: TransportAction) -> Result<SourceId, CommandError> {
@@ -174,17 +213,46 @@ impl AppHandle {
     }
 }
 
+/// Reads the Sources a Settings user enabled: one id per line. A missing file means none.
+fn read_enabled(path: &Path) -> Vec<SourceId> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => text
+            .lines()
+            .filter_map(|line| {
+                SourceId::ALL
+                    .into_iter()
+                    .find(|id| id.as_str() == line.trim())
+            })
+            .collect(),
+        Err(err) => {
+            if err.kind() != io::ErrorKind::NotFound {
+                warn!(path = %path.display(), error = %err, "cannot read enabled sources; all off");
+            }
+            Vec::new()
+        }
+    }
+}
+
 /// Spawns the single-owner Coordinator task using the provided event channel and shutdown signal.
+/// `enabled_file` keeps which Sources a Settings user enabled across restarts.
 #[must_use]
 pub fn spawn_coordinator(
     adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>>,
     output: Arc<dyn AudioOutput>,
     artwork: ArtworkStore,
     initial_volume: VolumeState,
+    enabled_file: PathBuf,
     event_channel: (mpsc::Sender<SourceEvent>, mpsc::Receiver<SourceEvent>),
     shutdown: watch::Receiver<bool>,
 ) -> AppHandle {
-    let initial_state = PlayerState::initial(initial_volume);
+    let mut initial_state = PlayerState::initial(initial_volume);
+    let saved = read_enabled(&enabled_file);
+    for (id, adapter) in &adapters {
+        if let Some(entry) = initial_state.sources.get_mut(id) {
+            entry.can_disable = adapter.can_disable();
+            entry.enabled = !entry.can_disable || saved.contains(id);
+        }
+    }
     let (state_tx, state_rx) = watch::channel(initial_state.clone());
     let (request_tx, request_rx) = mpsc::channel(64);
     let (event_tx, event_rx) = event_channel;
@@ -202,6 +270,7 @@ pub fn spawn_coordinator(
         adapters,
         adapter_locks,
         handoff_gen: Arc::new(AtomicU64::new(0)),
+        enabled_file,
         output,
         state_tx,
         state_rx: state_rx.clone(),
@@ -227,6 +296,7 @@ struct Coordinator {
     adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>>,
     adapter_locks: BTreeMap<SourceId, Arc<Mutex<()>>>,
     handoff_gen: Arc<AtomicU64>,
+    enabled_file: PathBuf,
     output: Arc<dyn AudioOutput>,
     state_tx: watch::Sender<PlayerState>,
     state_rx: watch::Receiver<PlayerState>,
@@ -238,6 +308,12 @@ struct Coordinator {
 
 impl Coordinator {
     async fn run(mut self) {
+        // The adapters learn their desired state from here, not from the file.
+        for (&source, status) in &self.state.sources {
+            if status.can_disable {
+                self.dispatch(source, SourceCommand::SetEnabled(status.enabled));
+            }
+        }
         loop {
             if *self.shutdown.borrow() {
                 break;
@@ -294,8 +370,8 @@ impl Coordinator {
         });
     }
 
-    /// Moves `source`'s own volume slider without blocking the loop; senders may ignore it.
-    fn dispatch_set_volume(&self, source: SourceId, level: VolumeLevel) {
+    /// Sends `command` to `source` without blocking the loop; a failure is only logged.
+    fn dispatch(&self, source: SourceId, command: SourceCommand) {
         let Some(adapter) = self.adapters.get(&source).cloned() else {
             return;
         };
@@ -304,13 +380,39 @@ impl Coordinator {
         };
         tokio::spawn(async move {
             let _guard = lock.lock().await;
-            if let Err(err) = adapter.send_command(SourceCommand::SetVolume(level)).await {
-                warn!(%source, error = %err, "failed to push volume to source");
+            if let Err(err) = adapter.send_command(command).await {
+                warn!(%source, ?command, error = %err, "source command failed");
             }
         });
     }
 
+    /// Moves `source`'s own volume slider; senders may ignore it.
+    fn dispatch_set_volume(&self, source: SourceId, level: VolumeLevel) {
+        self.dispatch(source, SourceCommand::SetVolume(level));
+    }
+
+    /// Forgets `source`'s playback and track; if it was active, nothing is active afterwards.
+    fn stop_source(&mut self, source: SourceId) {
+        if let Some(entry) = self.state.sources.get_mut(&source) {
+            entry.state = PlaybackState::Stopped;
+        }
+        self.tracks.remove(&source);
+        if self.state.active_source == Some(source) {
+            self.bump_handoff_generation();
+            self.state.active_source = None;
+            self.state.playback = PlaybackState::Stopped;
+            self.state.track = None;
+        }
+    }
+
     async fn handle_event(&mut self, event: SourceEvent) {
+        let source = event.source();
+        let enabled = self.state.sources.get(&source).is_some_and(|s| s.enabled);
+        // A disabled Source still reports whether it can be reached, but nothing else counts.
+        if !enabled && !matches!(event, SourceEvent::AvailabilityChanged { .. }) {
+            debug!(%source, "ignoring event from disabled source");
+            return;
+        }
         match event {
             SourceEvent::AvailabilityChanged {
                 source,
@@ -320,18 +422,9 @@ impl Coordinator {
                 if let Some(entry) = self.state.sources.get_mut(&source) {
                     entry.available = available;
                     entry.capabilities = capabilities;
-                    if !available {
-                        entry.state = PlaybackState::Stopped;
-                    }
                 }
                 if !available {
-                    self.tracks.remove(&source);
-                    if self.state.active_source == Some(source) {
-                        self.bump_handoff_generation();
-                        self.state.active_source = None;
-                        self.state.playback = PlaybackState::Stopped;
-                        self.state.track = None;
-                    }
+                    self.stop_source(source);
                 }
                 self.publish();
             }
@@ -425,6 +518,14 @@ impl Coordinator {
                 let result = self.apply_select_output(&id).await;
                 let _ = reply.send(result);
             }
+            CoordinatorRequest::SetEnabled {
+                source,
+                enabled,
+                reply,
+            } => {
+                let result = self.apply_set_enabled(source, enabled);
+                let _ = reply.send(result);
+            }
         }
     }
 
@@ -505,6 +606,45 @@ impl Coordinator {
             .map_err(CommandError::AdapterFailed)
     }
 
+    fn apply_set_enabled(
+        &mut self,
+        source: SourceId,
+        enabled: bool,
+    ) -> Result<SourceStatus, CommandError> {
+        let mut status = self
+            .state
+            .sources
+            .get(&source)
+            .filter(|status| status.can_disable)
+            .cloned()
+            .ok_or(CommandError::NotSwitchable(source))?;
+        if status.enabled != enabled {
+            // Saved first, so a failed write changes nothing.
+            let lines = self
+                .state
+                .sources
+                .iter()
+                .filter(|&(&id, s)| s.can_disable && if id == source { enabled } else { s.enabled })
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            write_atomic(&self.enabled_file, lines.as_bytes())
+                .map_err(|err| CommandError::StorageFailed(err.to_string()))?;
+            if let Some(entry) = self.state.sources.get_mut(&source) {
+                entry.enabled = enabled;
+            }
+            if !enabled {
+                self.stop_source(source);
+            }
+            info!(%source, enabled, "source enabled state changed");
+            self.publish();
+            status = self.state.sources.get(&source).cloned().unwrap_or_default();
+        }
+        // Sent even when unchanged: the adapter reconciles to it, so a repeat is harmless.
+        self.dispatch(source, SourceCommand::SetEnabled(enabled));
+        Ok(status)
+    }
+
     fn apply_select_source(&mut self, source: SourceId) -> Result<PlayerState, CommandError> {
         let status = self
             .state
@@ -514,6 +654,9 @@ impl Coordinator {
             .ok_or(CommandError::SourceUnavailable(source))?;
         if !status.available {
             return Err(CommandError::SourceUnavailable(source));
+        }
+        if !status.enabled {
+            return Err(CommandError::SourceDisabled(source));
         }
 
         let previous = self.state.active_source;
@@ -560,7 +703,9 @@ impl Coordinator {
             }
             SourceCommand::Next => (!status.capabilities.can_next).then_some("next"),
             SourceCommand::Previous => (!status.capabilities.can_previous).then_some("previous"),
-            SourceCommand::PauseOrDrop | SourceCommand::SetVolume(_) => None,
+            SourceCommand::PauseOrDrop
+            | SourceCommand::SetVolume(_)
+            | SourceCommand::SetEnabled(_) => None,
         };
 
         if let Some(cap_name) = missing_capability {
@@ -621,8 +766,8 @@ mod tests {
     }
 
     impl SourceAdapter for RecordingAdapter {
-        fn id(&self) -> SourceId {
-            self.id
+        fn can_disable(&self) -> bool {
+            self.id == SourceId::Bluetooth
         }
 
         fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
@@ -642,6 +787,7 @@ mod tests {
             Arc::new(MockOutput::default()),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(16),
             shutdown_rx,
         );
@@ -708,6 +854,7 @@ mod tests {
             Arc::new(output.clone()),
             ArtworkStore::new(),
             jack,
+            scratch_enabled_file(),
             mpsc::channel(16),
             shutdown_rx,
         );
@@ -741,6 +888,7 @@ mod tests {
             Arc::new(MockOutput::new(jack)),
             ArtworkStore::new(),
             jack,
+            scratch_enabled_file(),
             mpsc::channel(16),
             shutdown_rx,
         );
@@ -766,6 +914,7 @@ mod tests {
             Arc::new(output.clone()),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(16),
             shutdown_rx,
         );
@@ -787,6 +936,7 @@ mod tests {
             }),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(16),
             shutdown_rx,
         );
@@ -819,6 +969,7 @@ mod tests {
             Arc::new(MockOutput::default()),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(64),
             shutdown_rx,
         );
@@ -869,6 +1020,7 @@ mod tests {
             Arc::new(MockOutput::default()),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(64),
             shutdown_rx,
         );
@@ -922,10 +1074,6 @@ mod tests {
     struct FailingAdapter(Arc<Notify>);
 
     impl SourceAdapter for FailingAdapter {
-        fn id(&self) -> SourceId {
-            SourceId::Airplay
-        }
-
         fn send_command(&self, _command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
             self.0.notify_waiters();
             Box::pin(async { Err("sender ignored push".to_owned()) })
@@ -949,6 +1097,7 @@ mod tests {
             Arc::new(MockOutput::new(volume)),
             ArtworkStore::new(),
             volume,
+            scratch_enabled_file(),
             mpsc::channel(64),
             shutdown_rx,
         );
@@ -1164,6 +1313,174 @@ mod tests {
         assert_eq!(updated.level, level(20));
     }
 
+    /// A path in a fresh directory of its own, with no enabled-sources file yet.
+    fn scratch_enabled_file() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "cantina-test-enabled-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("sources-enabled")
+    }
+
+    type Commands = Arc<StdMutex<Vec<SourceCommand>>>;
+
+    /// Spawns `AirPlay` and Bluetooth recording adapters with both reported available.
+    async fn spawn_two_sources(
+        enabled_file: PathBuf,
+    ) -> (AppHandle, Commands, Commands, watch::Sender<bool>) {
+        let (airplay, airplay_cmds, _) = RecordingAdapter::new(SourceId::Airplay);
+        let (bluetooth, bluetooth_cmds, _) = RecordingAdapter::new(SourceId::Bluetooth);
+        let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
+        adapters.insert(SourceId::Airplay, airplay);
+        adapters.insert(SourceId::Bluetooth, bluetooth);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = spawn_coordinator(
+            adapters,
+            Arc::new(MockOutput::default()),
+            ArtworkStore::new(),
+            VolumeState::default(),
+            enabled_file,
+            mpsc::channel(64),
+            shutdown_rx,
+        );
+        let mut rx = handle.subscribe();
+        for source in SourceId::ALL {
+            handle
+                .event_sender()
+                .send(SourceEvent::AvailabilityChanged {
+                    source,
+                    available: true,
+                    capabilities: SourceCapabilities::default(),
+                })
+                .await
+                .unwrap();
+        }
+        while !rx.borrow_and_update().sources.values().all(|s| s.available) {
+            rx.changed().await.unwrap();
+        }
+        (handle, airplay_cmds, bluetooth_cmds, shutdown_tx)
+    }
+
+    /// Waits until `cmds` has received `command`.
+    async fn wait_for_command(cmds: &Commands, command: SourceCommand) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !cmds.lock().unwrap().contains(&command) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{command:?} never arrived"));
+    }
+
+    fn playing(source: SourceId) -> SourceEvent {
+        SourceEvent::PlaybackChanged {
+            source,
+            state: PlaybackState::Playing,
+        }
+    }
+
+    #[tokio::test]
+    async fn bluetooth_starts_disabled_and_a_switched_on_state_survives_a_restart() {
+        let file = scratch_enabled_file();
+        let (handle, _, bluetooth_cmds, shutdown) = spawn_two_sources(file.clone()).await;
+
+        let sources = handle.snapshot().sources;
+        assert!(sources[&SourceId::Airplay].enabled);
+        assert!(!sources[&SourceId::Airplay].can_disable);
+        assert!(!sources[&SourceId::Bluetooth].enabled);
+        assert!(sources[&SourceId::Bluetooth].can_disable);
+        wait_for_command(&bluetooth_cmds, SourceCommand::SetEnabled(false)).await;
+
+        let status = handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        assert!(status.enabled);
+        assert!(handle.snapshot().sources[&SourceId::Bluetooth].enabled);
+        wait_for_command(&bluetooth_cmds, SourceCommand::SetEnabled(true)).await;
+        shutdown.send(true).unwrap();
+
+        let (restarted, _, bluetooth_cmds, _shutdown) = spawn_two_sources(file).await;
+        assert!(restarted.snapshot().sources[&SourceId::Bluetooth].enabled);
+        wait_for_command(&bluetooth_cmds, SourceCommand::SetEnabled(true)).await;
+    }
+
+    #[tokio::test]
+    async fn events_from_a_disabled_source_never_change_the_active_source() {
+        let (handle, airplay_cmds, bluetooth_cmds, _shutdown) =
+            spawn_two_sources(scratch_enabled_file()).await;
+        let events = handle.event_sender();
+        let mut rx = handle.subscribe();
+        events.send(playing(SourceId::Airplay)).await.unwrap();
+        while rx.borrow_and_update().active_source != Some(SourceId::Airplay) {
+            rx.changed().await.unwrap();
+        }
+
+        events.send(playing(SourceId::Bluetooth)).await.unwrap();
+        events
+            .send(SourceEvent::MetadataChanged {
+                source: SourceId::Bluetooth,
+                track: None,
+            })
+            .await
+            .unwrap();
+        // Handled in order, so once this lands the Bluetooth events above were seen.
+        events.send(playing(SourceId::Airplay)).await.unwrap();
+        rx.changed().await.unwrap();
+
+        let snapshot = handle.snapshot();
+        assert_eq!(snapshot.active_source, Some(SourceId::Airplay));
+        assert_eq!(
+            snapshot.sources[&SourceId::Bluetooth].state,
+            PlaybackState::Stopped
+        );
+        assert_eq!(
+            handle.select_source(SourceId::Bluetooth).await.unwrap_err(),
+            CommandError::SourceDisabled(SourceId::Bluetooth)
+        );
+
+        // Once enabled, the same event hands off; disabling the active Source clears it.
+        handle.set_enabled(SourceId::Bluetooth, true).await.unwrap();
+        events.send(playing(SourceId::Bluetooth)).await.unwrap();
+        while rx.borrow_and_update().active_source != Some(SourceId::Bluetooth) {
+            rx.changed().await.unwrap();
+        }
+        wait_for_command(&airplay_cmds, SourceCommand::PauseOrDrop).await;
+
+        handle
+            .set_enabled(SourceId::Bluetooth, false)
+            .await
+            .unwrap();
+        let snapshot = handle.snapshot();
+        assert_eq!(snapshot.active_source, None);
+        assert_eq!(snapshot.playback, PlaybackState::Stopped);
+        assert_eq!(
+            snapshot.sources[&SourceId::Bluetooth].state,
+            PlaybackState::Stopped
+        );
+        let sent = bluetooth_cmds.lock().unwrap().clone();
+        assert_eq!(sent.last(), Some(&SourceCommand::SetEnabled(false)));
+    }
+
+    #[tokio::test]
+    async fn airplay_cannot_be_switched_and_a_failed_save_changes_nothing() {
+        let (handle, _, _, _shutdown) =
+            spawn_two_sources(PathBuf::from("/nonexistent-cantina-dir/sources-enabled")).await;
+
+        assert_eq!(
+            handle.set_enabled(SourceId::Airplay, false).await,
+            Err(CommandError::NotSwitchable(SourceId::Airplay))
+        );
+        assert!(matches!(
+            handle.set_enabled(SourceId::Bluetooth, true).await,
+            Err(CommandError::StorageFailed(_))
+        ));
+        let sources = handle.snapshot().sources;
+        assert!(sources[&SourceId::Airplay].enabled);
+        assert!(!sources[&SourceId::Bluetooth].enabled);
+    }
+
     #[tokio::test]
     async fn shutdown_signal_terminates_coordinator_cleanly() {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -1172,6 +1489,7 @@ mod tests {
             Arc::new(MockOutput::default()),
             ArtworkStore::new(),
             VolumeState::default(),
+            scratch_enabled_file(),
             mpsc::channel(8),
             shutdown_rx,
         );

@@ -22,8 +22,8 @@ use crate::artwork::ArtworkStore;
 use crate::coordinator::{AppHandle, spawn_coordinator};
 use crate::mock::build_mock_sources;
 use crate::model::{
-    PlaybackState, SourceCapabilities, SourceId, TrackMetadata, TransportAction, VolumeLevel,
-    VolumePatch, VolumeState,
+    PlaybackState, SourceCapabilities, SourceId, SourceStatus, TrackMetadata, TransportAction,
+    VolumeLevel, VolumePatch, VolumeState,
 };
 use crate::output::MockOutput;
 use crate::settings::{Settings, SettingsView};
@@ -51,8 +51,8 @@ impl StubAdapter {
 }
 
 impl SourceAdapter for StubAdapter {
-    fn id(&self) -> SourceId {
-        self.id
+    fn can_disable(&self) -> bool {
+        self.id == SourceId::Bluetooth
     }
 
     fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
@@ -83,17 +83,19 @@ fn make_deterministic_router() -> DeterministicFixture {
 
     let mut adapters: BTreeMap<SourceId, Arc<dyn SourceAdapter>> = BTreeMap::new();
     adapters.insert(SourceId::Airplay, airplay);
+    adapters.insert(SourceId::Bluetooth, StubAdapter::new(SourceId::Bluetooth).0);
 
+    let settings_dir = temp_settings_dir();
     let app = spawn_coordinator(
         adapters,
         volume.clone(),
         artwork,
         VolumeState::default(),
+        settings_dir.join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
 
-    let settings_dir = temp_settings_dir();
     let clock = Arc::new(AtomicU64::new(1_000_000));
     let settings_clock = Arc::clone(&clock);
     let router = build_router(ServerState {
@@ -702,12 +704,13 @@ async fn mock_mode_mounts_mock_routes_and_permits_ipv6_loopback() {
     let artwork = ArtworkStore::new();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (event_tx, event_rx) = mpsc::channel(64);
-    let (adapters, mock) = build_mock_sources(&artwork, event_tx.clone(), shutdown_rx.clone());
+    let (adapters, mock) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
     let app = spawn_coordinator(
         adapters,
         Arc::new(MockOutput::default()),
         artwork,
         VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -1721,12 +1724,13 @@ async fn device_details_need_a_session_and_mock_mode_returns_the_sample() {
     let artwork = ArtworkStore::new();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (event_tx, event_rx) = mpsc::channel(64);
-    let (adapters, mock) = build_mock_sources(&artwork, event_tx.clone(), shutdown_rx.clone());
+    let (adapters, mock) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
     let app = spawn_coordinator(
         adapters,
         Arc::new(MockOutput::default()),
         artwork,
         VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -1816,12 +1820,13 @@ async fn wifi_router_with(
     let artwork = ArtworkStore::new();
     let (_shutdown_tx, shutdown_rx) = watch::channel(false);
     let (event_tx, event_rx) = mpsc::channel(64);
-    let (adapters, _mock) = build_mock_sources(&artwork, event_tx.clone(), shutdown_rx.clone());
+    let (adapters, _mock) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
     let app = spawn_coordinator(
         adapters,
         Arc::new(MockOutput::default()),
         artwork,
         VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -1870,12 +1875,13 @@ async fn wifi_needs_a_session_and_mock_mode_returns_the_sample() {
     let artwork = ArtworkStore::new();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (event_tx, event_rx) = mpsc::channel(64);
-    let (adapters, mock) = build_mock_sources(&artwork, event_tx.clone(), shutdown_rx.clone());
+    let (adapters, mock) = build_mock_sources(&artwork, &event_tx, shutdown_rx.clone());
     let app = spawn_coordinator(
         adapters,
         Arc::new(MockOutput::default()),
         artwork,
         VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -2566,6 +2572,7 @@ async fn audio_router(
         output.clone(),
         artwork,
         VolumeState::default(),
+        temp_settings_dir().join("sources-enabled"),
         (event_tx, event_rx),
         shutdown_rx.clone(),
     );
@@ -2726,4 +2733,47 @@ async fn audio_refuses_unknown_and_unplugged_outputs_and_switches_nothing() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(read_json::<Problem>(res).await.code, ProblemCode::NotFound);
     assert!(!dir.join("calls").exists());
+}
+
+#[tokio::test]
+async fn enabling_bluetooth_needs_a_session_shows_in_the_player_and_is_saved() {
+    let fixture = make_deterministic_router();
+    let router = &fixture.router;
+    let on = Some(r#"{"enabled":true}"#);
+    let bluetooth_enabled = || async {
+        let res = settings_request(router, Method::GET, "/api/player", None, None).await;
+        let player = read_json::<Envelope<PlayerStateView>>(res).await.data;
+        assert!(player.sources.airplay.enabled);
+        player.sources.bluetooth.enabled
+    };
+    assert!(!bluetooth_enabled().await);
+
+    let uri = "/api/settings/sources/bluetooth";
+    let res = settings_request(router, Method::PUT, uri, None, on).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        read_json::<Problem>(res).await.code,
+        ProblemCode::Unauthorized
+    );
+    assert!(!bluetooth_enabled().await);
+
+    let cookie = settings_login(router).await;
+    let cookie = Some(cookie.as_str());
+    let res = settings_request(router, Method::PUT, uri, cookie, on).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(read_json::<Envelope<SourceStatus>>(res).await.data.enabled);
+    assert!(bluetooth_enabled().await);
+    let saved = std::fs::read_to_string(fixture.settings_dir.join("sources-enabled")).unwrap();
+    assert_eq!(saved, "bluetooth");
+
+    let res = settings_request(
+        router,
+        Method::PUT,
+        "/api/settings/sources/airplay",
+        cookie,
+        Some(r#"{"enabled":false}"#),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json::<Problem>(res).await.code, ProblemCode::Conflict);
 }

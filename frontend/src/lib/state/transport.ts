@@ -9,6 +9,7 @@ import type {
   SettingsSession,
   SettingsView,
   SourceId,
+  SourceStatus,
   TransportAction,
   VolumePatch,
   VolumeState,
@@ -321,6 +322,17 @@ export class HttpWsTransport implements CantinaTransport {
       'Switch audio output',
       guards.isAudioView,
       { output },
+    );
+  }
+
+  /** Enables or disables a Source; the player state follows over the WebSocket. */
+  async setSourceEnabled(source: SourceId, enabled: boolean): Promise<SourceStatus> {
+    return this.#requestJson(
+      `/api/settings/sources/${source}`,
+      'PUT',
+      'Switch source',
+      guards.isSourceStatus,
+      { enabled },
     );
   }
 

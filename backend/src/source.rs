@@ -34,6 +34,19 @@ pub enum SourceEvent {
     },
 }
 
+impl SourceEvent {
+    /// The Source that reported this event.
+    #[must_use]
+    pub const fn source(&self) -> SourceId {
+        match self {
+            Self::AvailabilityChanged { source, .. }
+            | Self::PlaybackChanged { source, .. }
+            | Self::MetadataChanged { source, .. }
+            | Self::VolumeChanged { source, .. } => *source,
+        }
+    }
+}
+
 /// Commands dispatched by the Coordinator down to a specific receiver adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceCommand {
@@ -46,12 +59,18 @@ pub enum SourceCommand {
     PauseOrDrop,
     /// Moves the sender's volume slider to Cantina's master level (no-op where unsupported).
     SetVolume(VolumeLevel),
+    /// Desired enabled state, sent at startup and on each change. The adapter keeps its daemon or
+    /// hardware matching it; a disabled adapter stops playback and accepts no new audio.
+    SetEnabled(bool),
 }
 
 /// Uniform boundary implemented by `AirPlay` and Mock adapters.
 pub trait SourceAdapter: Send + Sync + std::fmt::Debug {
-    /// Identifier of the source owned by this adapter.
-    fn id(&self) -> SourceId;
+    /// Whether a Settings user may disable this Source. One that cannot is always enabled and
+    /// never receives [`SourceCommand::SetEnabled`].
+    fn can_disable(&self) -> bool {
+        false
+    }
 
     /// Dispatches a control command to the underlying receiver daemon.
     fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>>;
