@@ -90,10 +90,17 @@ pub fn level_to_avrcp(level: VolumeLevel) -> u16 {
 
 /// The `VolumeChanged` to send when the phone's volume goes from `last` to `now`, as
 /// `(level, initial)`. A new transport is a new connection, so its first reading is initial.
+///
+/// While `settling` (just after connecting) every reading is initial: an iPhone sends its own
+/// remembered volume about 2 s after connecting, which must not override Cantina's level.
 #[must_use]
-pub fn volume_report(last: Option<&Volume>, now: Option<&Volume>) -> Option<(VolumeLevel, bool)> {
+pub fn volume_report(
+    last: Option<&Volume>,
+    now: Option<&Volume>,
+    settling: bool,
+) -> Option<(VolumeLevel, bool)> {
     let now = now.filter(|&now| last != Some(now))?;
-    let initial = last.is_none_or(|last| last.transport != now.transport);
+    let initial = settling || last.is_none_or(|last| last.transport != now.transport);
     Some((avrcp_to_level(now.avrcp), initial))
 }
 
@@ -164,7 +171,7 @@ pub use linux::BluetoothAdapter;
 mod linux {
     use std::collections::{BTreeMap, HashMap};
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use futures_util::StreamExt;
     use tokio::sync::{mpsc, watch};
@@ -189,6 +196,8 @@ mod linux {
 
     /// How long a phone has to honour a handoff pause before it is disconnected.
     const DROP_GRACE: Duration = Duration::from_secs(3);
+    /// How long after a phone connects its volume reports count as part of connecting.
+    const VOLUME_SETTLE: Duration = Duration::from_secs(5);
 
     type Props = HashMap<String, OwnedVariant>;
 
@@ -556,6 +565,7 @@ mod linux {
         let mut last_track = None;
         let mut last_state = None;
         let mut last_volume: Option<Volume> = None;
+        let mut connected_at: Option<(String, Instant)> = None;
 
         loop {
             let managed = objects
@@ -616,7 +626,16 @@ mod linux {
                     .await;
             }
             let volume = phone.and_then(|p| p.volume.clone());
-            if let Some((level, initial)) = volume_report(last_volume.as_ref(), volume.as_ref()) {
+            let transport = volume.as_ref().map(|v| &v.transport);
+            if transport != connected_at.as_ref().map(|(t, _)| t) {
+                connected_at = transport.map(|t| (t.clone(), Instant::now()));
+            }
+            let settling = connected_at
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() < VOLUME_SETTLE);
+            if let Some((level, initial)) =
+                volume_report(last_volume.as_ref(), volume.as_ref(), settling)
+            {
                 debug!(%level, initial, "phone volume");
                 let _ = events
                     .send(SourceEvent::VolumeChanged {
@@ -848,25 +867,30 @@ mod tests {
         let full = VolumeLevel::MAX;
         // Connect: first reading is initial.
         assert_eq!(
-            volume_report(None, Some(&vol("fd0", 127))),
+            volume_report(None, Some(&vol("fd0", 127)), false),
             Some((full, true))
         );
         // The same reading again: nothing.
         assert_eq!(
-            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 127))),
+            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 127)), false),
             None
         );
         // The phone's slider moves: adopted, not initial.
         assert_eq!(
-            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 64))),
+            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 64)), false),
             Some((VolumeLevel::new(50).unwrap(), false))
         );
         // Another phone or a reconnect on a new transport: initial again.
         assert_eq!(
-            volume_report(Some(&vol("fd0", 64)), Some(&vol("fd1", 127))),
+            volume_report(Some(&vol("fd0", 64)), Some(&vol("fd1", 127)), false),
             Some((full, true))
         );
+        // Settling after connect: the phone's late change is initial too, so Cantina's level wins.
+        assert_eq!(
+            volume_report(Some(&vol("fd1", 127)), Some(&vol("fd1", 64)), true),
+            Some((VolumeLevel::new(50).unwrap(), true))
+        );
         // No volume: nothing to send.
-        assert_eq!(volume_report(Some(&vol("fd0", 64)), None), None);
+        assert_eq!(volume_report(Some(&vol("fd0", 64)), None, false), None);
     }
 }
