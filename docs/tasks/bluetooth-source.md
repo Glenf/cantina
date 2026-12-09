@@ -98,8 +98,7 @@ ADR-0001: resource-oriented route under `/api/settings/…`, `{version, data}` e
 Delivers: on the Pi, switching Bluetooth on powers the controller and makes it connectable. Switching it off disconnects phones and powers the controller down. The state is restored after bluetoothd or Cantina restarts. An rfkill-blocked controller shows as unavailable, not as off.
 Boundaries: the Linux zbus adapter for `Adapter1` power, connectable state and availability, wired in `main.rs`. No playback state, metadata, volume or pairing.
 Closes: 2, 3, 4, 8
-Status: blocked
-Code done; Pi proof pending deploy.
+Status: done (proof on cantina-pi3 2026-12-09, deployed rebased branch: [2] Settings on -> Powered yes, phone connects, ActiveEnterTimestamp unchanged; [3] reboot while on -> Powered yes, phone connects (iPhone needed a tap) and plays without Settings; [8] off during playback -> phone disconnected, Powered no, UI disabled; [4] reboot while off -> 27 samples over 150 s all Powered no, phone cannot connect; bluetoothd restart while on -> PowerOn + MakeConnectable within ~1 s)
 Blocked by: T1, T2
 Waiting on: none
 
@@ -131,7 +130,7 @@ Follow `adapters/airplay.rs` for supervising D-Bus connections and shutdown. Ver
 Delivers: a connected phone's playing, paused or stopped state and its track info appear in Player State. Play, pause, next and previous reach the phone. A phone that starts playing takes over from AirPlay, and AirPlay starting pauses the phone, or disconnects it if it ignores the pause.
 Boundaries: `MediaTransport1` state, `MediaPlayer1` metadata and control, and pause-or-drop. Coordinator tests for handoff in both directions and the stale pause-or-drop guard. No volume, no pairing, no artwork.
 Closes: 7, 11 (in part: handoff and stale drop)
-Status: blocked
+Status: ready
 Blocked by: T3
 Waiting on: none
 
@@ -190,7 +189,7 @@ If T1 found no AVRCP `Volume` with hardware volume off, this task is blocked on 
 Delivers: while Bluetooth is on, a Settings user presses "Pair a phone". For about three minutes Cantina is discoverable under its device name, and a phone pairs without a code and is trusted. Starting pairing without a session, or while Bluetooth is off, returns a Problem error.
 Boundaries: a `NoInputNoOutput` `Agent1` that accepts only while the window is open, the window itself, the route, and the button. No device list and no forget (T7).
 Closes: 5, 6
-Status: blocked
+Status: ready
 Blocked by: T3
 Waiting on: none
 
@@ -222,7 +221,7 @@ Do not log phone names or addresses (GDPR, spec decision).
 Delivers: Settings → Sources lists the paired phones by name, and "forget" removes one so it cannot reconnect without pairing again.
 Boundaries: listing BlueZ `Device1` objects that are paired, `Adapter1.RemoveDevice`, the route, and the list UI. No pairing.
 Closes: 10
-Status: blocked
+Status: ready
 Blocked by: T3
 Waiting on: none
 
