@@ -1122,7 +1122,7 @@ mod tests {
             plan(true, false, obs(true, false)),
             &[Action::MakeConnectable]
         );
-        assert!(plan(true, false, obs(true, true)).is_empty());
+        assert_eq!(plan(true, false, obs(true, true)), []);
     }
 
     #[test]
@@ -1131,7 +1131,7 @@ mod tests {
             plan(false, false, obs(true, true)),
             &[Action::DisconnectDevices, Action::PowerOff]
         );
-        assert!(plan(false, false, obs(false, false)).is_empty());
+        assert_eq!(plan(false, false, obs(false, false)), []);
         // An open window does not keep a switched-off controller on.
         assert_eq!(
             plan(false, true, with_pairing(true, true)),
@@ -1156,7 +1156,7 @@ mod tests {
             plan(true, true, with_pairing(false, true)),
             &[Action::OpenPairing]
         );
-        assert!(plan(true, true, with_pairing(true, true)).is_empty());
+        assert_eq!(plan(true, true, with_pairing(true, true)), []);
         // Window over, or left open by an earlier run: closed, also when only half open.
         assert_eq!(
             plan(true, false, with_pairing(true, true)),
@@ -1166,7 +1166,7 @@ mod tests {
             plan(true, false, with_pairing(false, true)),
             &[Action::ClosePairing]
         );
-        assert!(plan(true, false, with_pairing(false, false)).is_empty());
+        assert_eq!(plan(true, false, with_pairing(false, false)), []);
     }
 
     #[test]
@@ -1219,8 +1219,8 @@ mod tests {
     fn blocked_controller_is_left_alone_whatever_is_desired() {
         let blocked = Observed::new(false, false, "off-blocked");
         assert!(blocked.blocked);
-        assert!(plan(true, true, blocked).is_empty());
-        assert!(plan(false, false, blocked).is_empty());
+        assert_eq!(plan(true, true, blocked), []);
+        assert_eq!(plan(false, false, blocked), []);
         assert!(!Observed::new(false, false, "off").blocked);
         assert!(!Observed::new(true, true, "on").blocked);
     }
