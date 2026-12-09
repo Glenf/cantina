@@ -704,9 +704,9 @@ mod tests {
 
         // A Pi without wlan0 and with unreadable files.
         let bare_root = tree(&[("proc/loadavg", "x")]);
-        assert!(unit_dirs(&bare_root).is_empty());
+        assert_eq!(unit_dirs(&bare_root), []);
         let bare = read_at(&bare_root, &addrs, &[], &no_counters());
-        assert!(bare.services.is_empty());
+        assert_eq!(bare.services, []);
         assert_eq!(bare.wifi, None);
         assert_eq!(bare.lan, None);
         assert_eq!(bare.cpu, CpuView::default());

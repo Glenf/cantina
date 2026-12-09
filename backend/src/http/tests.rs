@@ -2208,7 +2208,7 @@ async fn wifi_connect_rejects_invalid_input_before_running_nmcli() {
             problem.detail
         );
     }
-    assert!(nmcli_calls(&dir).is_empty());
+    assert_eq!(nmcli_calls(&dir), [""; 0]);
 }
 
 #[tokio::test]
@@ -2504,7 +2504,7 @@ async fn wifi_forget_unknown_or_wired_id_is_not_found_and_deletes_nothing() {
         let problem: Problem = serde_json::from_str(&text).unwrap();
         assert_eq!(problem.code, ProblemCode::NotFound);
     }
-    assert!(delete_calls(&dir).is_empty());
+    assert_eq!(delete_calls(&dir), [""; 0]);
 }
 
 #[tokio::test]
@@ -2547,7 +2547,7 @@ async fn wifi_forget_while_a_connect_runs_is_a_conflict() {
     assert_eq!(status, StatusCode::CONFLICT);
     let problem: Problem = serde_json::from_str(&text).unwrap();
     assert_eq!(problem.code, ProblemCode::Conflict);
-    assert!(delete_calls(&dir).is_empty());
+    assert_eq!(delete_calls(&dir), [""; 0]);
     assert_eq!(first.await.unwrap().0, StatusCode::OK);
 }
 

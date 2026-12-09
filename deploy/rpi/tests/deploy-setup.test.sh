@@ -59,9 +59,15 @@ grep -q 'PI_HOST RECEIVERS DEVICE_NAME' "${WORK}/out" || fail "missing keys not 
 # 2. In a terminal: prompt (re-asking an invalid name), write site.env 0600, run the steps in order.
 reset
 # macOS script(1) forwards stdin EOF as ^D ahead of queued input; keep stdin open (real sleep, not the stub).
-{ printf 'pi@den.local\nairplay\nBad"Name\nDen Speaker\n'; /bin/sleep 3; } | script -q /dev/null "${WORK}/rpi/deploy.sh" --setup > "${WORK}/out" 2>&1 \
+# util-linux script(1) takes the command as one -c string; BSD script(1) takes argv.
+if script --version > /dev/null 2>&1; then
+  pty=(script -qec "$(printf '%q --setup' "${WORK}/rpi/deploy.sh")" /dev/null)
+else
+  pty=(script -q /dev/null "${WORK}/rpi/deploy.sh" --setup)
+fi
+{ printf 'pi@den.local\nairplay\nBad"Name\nDen Speaker\n'; /bin/sleep 3; } | "${pty[@]}" > "${WORK}/out" 2>&1 \
   || fail "wizard run failed: $(cat "${WORK}/out")"
-[[ "$(stat -f %Lp "${WORK}/rpi/site.env")" == 600 ]] || fail "site.env mode is not 600"
+[[ -n "$(find "${WORK}/rpi/site.env" -perm 0600)" ]] || fail "site.env mode is not 600"
 [[ "$(cat "${WORK}/rpi/site.env")" == $'PI_HOST=pi@den.local\nRECEIVERS=airplay\nDEVICE_NAME=Den Speaker' ]] \
   || fail "site.env: $(cat "${WORK}/rpi/site.env")"
 order="$(grep -noE '^build|^rsync .*cantina-deploy|setup\.sh --base|^rsync .*cantina-server|setup\.sh --airplay --cantina' "${STUB_LOG}" | cut -d: -f2- | tr '\n' '|')"
