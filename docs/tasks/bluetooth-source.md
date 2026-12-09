@@ -159,10 +159,9 @@ If an idle phone reports `Stopped` and clears its track or flickers the active S
 ## T5 · The phone's volume mirrors the master Volume Level
 
 Delivers: moving the phone's volume slider changes Cantina's master Volume Level, and moving Cantina's slider moves the phone's. The Bluetooth stream's own PipeWire volume stays at 100%.
-Boundaries: AVRCP absolute volume through `MediaTransport1.Volume`, mapped like AirPlay's sender volume, including the `initial` push. Volume only.
+Boundaries: AVRCP absolute volume through `MediaTransport1.Volume`, mapped like AirPlay's sender volume, but without the `initial` push: the phone's volume wins on connect. Volume only.
 Closes: 9
-Status: ready
-Code done; Pi proof pending deploy.
+Status: done (proof: phone check 2026-12-09 by owner: phone buttons move the UI slider and the UI slider moves the phone's, while playing. The initial push was dropped by owner decision: the iPhone restores its own remembered volume when playback starts, about 2-7 s after connecting, and overrode every push.)
 Blocked by: T4
 Waiting on: none (T1: AVRCP `Volume` present and follows the phone with hardware volume off)
 

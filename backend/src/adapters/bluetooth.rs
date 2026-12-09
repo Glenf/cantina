@@ -88,13 +88,20 @@ pub fn level_to_avrcp(level: VolumeLevel) -> u16 {
     (u16::from(level.get()) * 127 + 50) / 100
 }
 
-/// The `VolumeChanged` to send when the phone's volume goes from `last` to `now`, as
-/// `(level, initial)`. A new transport is a new connection, so its first reading is initial.
+/// The level to report when the phone's volume goes from `last` to `now`. The phone's volume
+/// always wins, also on connect: it restores its remembered volume for Cantina when playback
+/// starts.
+///
+/// Repeated while `started_playing`: a reading taken before the phone became the active Source
+/// was ignored, and the phone may restore the same value, which `BlueZ` does not signal again.
 #[must_use]
-pub fn volume_report(last: Option<&Volume>, now: Option<&Volume>) -> Option<(VolumeLevel, bool)> {
-    let now = now.filter(|&now| last != Some(now))?;
-    let initial = last.is_none_or(|last| last.transport != now.transport);
-    Some((avrcp_to_level(now.avrcp), initial))
+pub fn volume_report(
+    last: Option<&Volume>,
+    now: Option<&Volume>,
+    started_playing: bool,
+) -> Option<VolumeLevel> {
+    let now = now?;
+    (started_playing || last != Some(now)).then(|| avrcp_to_level(now.avrcp))
 }
 
 /// A phone's `MediaPlayer1`.
@@ -605,6 +612,8 @@ mod linux {
                     })
                     .await;
             }
+            let started_playing =
+                state == PlaybackState::Playing && last_state != Some(PlaybackState::Playing);
             if last_state != Some(state) {
                 last_state = Some(state);
                 debug!(?state, "phone playback");
@@ -616,13 +625,15 @@ mod linux {
                     .await;
             }
             let volume = phone.and_then(|p| p.volume.clone());
-            if let Some((level, initial)) = volume_report(last_volume.as_ref(), volume.as_ref()) {
-                debug!(%level, initial, "phone volume");
+            if let Some(level) =
+                volume_report(last_volume.as_ref(), volume.as_ref(), started_playing)
+            {
+                debug!(%level, "phone volume");
                 let _ = events
                     .send(SourceEvent::VolumeChanged {
                         source: SourceId::Bluetooth,
                         level,
-                        initial,
+                        initial: false,
                     })
                     .await;
             }
@@ -840,33 +851,24 @@ mod tests {
     }
 
     #[test]
-    fn a_new_transport_reports_initial_and_repeats_are_dropped() {
-        let vol = |transport: &str, avrcp| Volume {
-            transport: transport.into(),
+    fn the_phone_volume_is_reported_on_change_and_when_playback_starts() {
+        let vol = |avrcp| Volume {
+            transport: "fd0".into(),
             avrcp,
         };
-        let full = VolumeLevel::MAX;
-        // Connect: first reading is initial.
+        let half = Some(VolumeLevel::new(50).unwrap());
+        // Connect: the phone's volume is reported, not overridden.
         assert_eq!(
-            volume_report(None, Some(&vol("fd0", 127))),
-            Some((full, true))
+            volume_report(None, Some(&vol(127)), false),
+            Some(VolumeLevel::MAX)
         );
         // The same reading again: nothing.
-        assert_eq!(
-            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 127))),
-            None
-        );
-        // The phone's slider moves: adopted, not initial.
-        assert_eq!(
-            volume_report(Some(&vol("fd0", 127)), Some(&vol("fd0", 64))),
-            Some((VolumeLevel::new(50).unwrap(), false))
-        );
-        // Another phone or a reconnect on a new transport: initial again.
-        assert_eq!(
-            volume_report(Some(&vol("fd0", 64)), Some(&vol("fd1", 127))),
-            Some((full, true))
-        );
+        assert_eq!(volume_report(Some(&vol(127)), Some(&vol(127)), false), None);
+        // The phone's slider moves.
+        assert_eq!(volume_report(Some(&vol(127)), Some(&vol(64)), false), half);
+        // Playback starts: repeated, so the now active Source's volume is applied.
+        assert_eq!(volume_report(Some(&vol(64)), Some(&vol(64)), true), half);
         // No volume: nothing to send.
-        assert_eq!(volume_report(Some(&vol("fd0", 64)), None), None);
+        assert_eq!(volume_report(Some(&vol(64)), None, true), None);
     }
 }

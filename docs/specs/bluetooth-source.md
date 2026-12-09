@@ -29,7 +29,7 @@ Cantina has a second Source, Bluetooth.
 - **Pairing.** While Bluetooth is on, a Settings user can open a short pairing window. A phone pairs without a code and is remembered, so it reconnects later on its own.
 - **Forgetting.** A Settings user can see the paired phones and forget any of them.
 - **Handoff.** A phone that starts playing becomes the active Source through the existing Handoff, and AirPlay is paused. When another Source starts, the phone is paused, or disconnected if it ignores the pause.
-- **Volume.** Cantina's master Volume Level stays the only loudness. The phone's slider follows it and moves it, as AirPlay's does.
+- **Volume.** Cantina's master Volume Level stays the only loudness. The phone's slider follows it and moves it. Unlike AirPlay, the phone's volume wins on connect: an iPhone restores its remembered volume for Cantina when playback starts, so Cantina adopts it rather than pushing its own level (owner decision 2026-12-09, after the Pi proof).
 - **Player State.** Each Source shows whether it is enabled. AirPlay is always enabled and cannot be switched off.
 
 ## Decisions
