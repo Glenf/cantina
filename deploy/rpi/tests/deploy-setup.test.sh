@@ -19,14 +19,14 @@ cmd="${*: -1}"
 case "${cmd}" in
   "uname -m") echo armv7l ;;
   *"setup.sh --base"*) [[ -e "${STUB_PI}/reboot-needed" ]] && touch "${STUB_PI}/marker"; true ;;
-  "test -e /run/cantina-reboot-required") [[ -e "${STUB_PI}/marker" ]] ;;
+  "test -e /run/cantina-reboot-required") [[ -e "${STUB_PI}/marker-check-fails" ]] && exit 255; [[ -e "${STUB_PI}/marker" ]] ;;
   "sudo reboot") rm -f "${STUB_PI}/marker" "${STUB_PI}/reboot-needed"; exit 255 ;;
   *"is-active"*) [[ ! -e "${STUB_PI}/service-down" ]] ;;
   *) true ;;
 esac
 EOF
 # shellcheck disable=SC2016 # expanded by the stub at run time
-printf '#!/bin/sh\necho "rsync $*" >> "${STUB_LOG}"\n' > "${WORK}/bin/rsync"
+printf '#!/bin/sh\necho "rsync $*" >> "${STUB_LOG}"\necho "RSYNC_RSH=${RSYNC_RSH}" >> "${STUB_LOG}"\n' > "${WORK}/bin/rsync"
 printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/sleep"
 chmod +x "${WORK}/bin/"*
 export PATH="${WORK}/bin:${PATH}" STUB_LOG="${WORK}/log" STUB_PI="${WORK}/pi"
@@ -107,7 +107,25 @@ site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
 touch "${WORK}/pi/service-down"
 if deploy --setup < /dev/null; then fail "passed with an inactive service"; fi
 
-# 6. Plain deploy: host from site.env, CLI host wins, no setup stages.
+# 6. A failed reboot check (ssh exit 255) stops the run instead of skipping the reboot.
+reset
+site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
+touch "${WORK}/pi/reboot-needed" "${WORK}/pi/marker-check-fails"
+if deploy --setup < /dev/null; then fail "passed when the reboot check could not connect"; fi
+grep -q 'Cannot check' "${WORK}/out" || fail "no reboot-check error: $(cat "${WORK}/out")"
+log_lacks "cantina-server"
+log_lacks "sudo reboot"
+
+# 7. Every ssh and rsync shares one connection, so the agent signs once.
+reset
+site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
+deploy --setup < /dev/null || fail "setup run failed: $(cat "${WORK}/out")"
+! grep -E '^ssh |^RSYNC_RSH=' "${STUB_LOG}" | grep -v 'ControlPath=/tmp/cantina-ssh\.' \
+  || fail "a call without the shared connection"
+mux="$(grep -om1 'ControlPath=[^ ]*' "${STUB_LOG}")"
+[[ -n "${mux}" && ! -e "$(dirname "${mux#ControlPath=}")" ]] || fail "socket directory '${mux}' left behind"
+
+# 8. Plain deploy: host from site.env, CLI host wins, no setup stages.
 reset
 site PI_HOST=pi@kitchen.local RECEIVERS=airplay DEVICE_NAME=Kitchen
 deploy < /dev/null || fail "plain deploy failed: $(cat "${WORK}/out")"

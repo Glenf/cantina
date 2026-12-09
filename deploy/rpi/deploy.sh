@@ -169,6 +169,22 @@ if ! valid_host "${PI_HOST}"; then
   exit 1
 fi
 
+# Every ssh and rsync below shares one connection, so the SSH agent signs once (and once more
+# after the reboot) instead of per call; a locked or slow agent cannot fail a later step.
+# ServerAlive ends a dead connection (e.g. the reboot) instead of hanging the next call on it.
+MUX_DIR="$(mktemp -d /tmp/cantina-ssh.XXXXXX)" # short path: socket paths max out near 104 bytes
+SSH_MUX="-o ControlMaster=auto -o ControlPath=${MUX_DIR}/sock -o ControlPersist=60 -o ServerAliveInterval=10"
+close_mux() {
+  if [[ -S "${MUX_DIR}/sock" ]]; then
+    command ssh -o "ControlPath=${MUX_DIR}/sock" -O exit -- "${PI_HOST}" 2>/dev/null || true
+  fi
+  rm -rf "${MUX_DIR}"
+}
+trap close_mux EXIT
+# shellcheck disable=SC2086 # SSH_MUX is a list of single-word options
+ssh() { command ssh ${SSH_MUX} "$@"; }
+export RSYNC_RSH="ssh ${SSH_MUX}"
+
 sync_scripts() {
   echo "==> Syncing deploy/rpi/ to ${PI_HOST}:~/cantina-deploy/"
   rsync -avz --delete -- "${SCRIPT_DIR}/" "${PI_HOST}:~/cantina-deploy/"
@@ -251,7 +267,14 @@ if [[ "${SETUP}" == "true" ]]; then
   sync_scripts
   echo "==> Running base setup on ${PI_HOST}"
   remote_setup --base
-  if ssh_ok "test -e ${REBOOT_MARKER}"; then
+  marker=0
+  ssh_ok "test -e ${REBOOT_MARKER}" || marker=$?
+  if [[ "${marker}" -ne 0 && "${marker}" -ne 1 ]]; then
+    # ssh exits 255 when it cannot connect; only test's 1 means "no reboot needed".
+    echo "ERROR: Cannot check ${PI_HOST} for a required reboot (ssh exit ${marker}); run --setup again." >&2
+    exit 1
+  fi
+  if [[ "${marker}" -eq 0 ]]; then
     echo "==> Rebooting ${PI_HOST}"
     ssh -- "${PI_HOST}" "sudo reboot" || true
     # The marker lives in /run, so its absence means the Pi has rebooted.
