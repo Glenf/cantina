@@ -13,6 +13,7 @@ DEFAULT_NAME="Cantina"
 REBOOT_MARKER=/run/cantina-reboot-required
 SSH_WAIT_SECONDS=600
 REBOOT_WAIT_SECONDS=180
+SERVICE_WAIT_SECONDS=30
 
 HOST_ARG=""
 TARGET_OVERRIDE=""
@@ -306,13 +307,19 @@ if [[ "${SETUP}" == "true" ]]; then
   remote_setup ${stages} --cantina
 
   echo "==> Checking services on ${PI_HOST}"
-  ssh -- "${PI_HOST}" "
+  check_services="
     export XDG_RUNTIME_DIR=/run/user/\$(id -u)
     failed=''
     for unit in ${user_units}; do systemctl --user is-active --quiet \$unit || failed=\"\$failed \$unit\"; done
     for unit in ${system_units}; do systemctl is-active --quiet \$unit || failed=\"\$failed \$unit\"; done
     if [ -n \"\$failed\" ]; then echo \"Not active:\$failed\" >&2; exit 1; fi
-  " || { echo "ERROR: Setup finished, but some services are not active (see above)." >&2; exit 1; }
+  "
+  # A fresh shairport-sync can exit once before nqptp is ready; systemd restarts it within seconds.
+  if ! wait_for "${SERVICE_WAIT_SECONDS}" "${check_services}"; then
+    ssh -- "${PI_HOST}" "${check_services}" || true
+    echo "ERROR: Setup finished, but some services are not active (see above)." >&2
+    exit 1
+  fi
 
   echo "==> Done. Open http://${PI_HOST#*@}/"
   exit 0

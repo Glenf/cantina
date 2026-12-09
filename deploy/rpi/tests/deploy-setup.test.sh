@@ -21,7 +21,7 @@ case "${cmd}" in
   *"setup.sh --base"*) [[ -e "${STUB_PI}/reboot-needed" ]] && touch "${STUB_PI}/marker"; true ;;
   "test -e /run/cantina-reboot-required") [[ -e "${STUB_PI}/marker-check-fails" ]] && exit 255; [[ -e "${STUB_PI}/marker" ]] ;;
   "sudo reboot") rm -f "${STUB_PI}/marker" "${STUB_PI}/reboot-needed"; exit 255 ;;
-  *"is-active"*) [[ ! -e "${STUB_PI}/service-down" ]] ;;
+  *"is-active"*) [[ -e "${STUB_PI}/service-late" ]] && { rm "${STUB_PI}/service-late"; exit 1; }; [[ ! -e "${STUB_PI}/service-down" ]] ;;
   *) true ;;
 esac
 EOF
@@ -106,6 +106,12 @@ reset
 site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
 touch "${WORK}/pi/service-down"
 if deploy --setup < /dev/null; then fail "passed with an inactive service"; fi
+
+# 5b. A service that comes up a few seconds late (shairport-sync before nqptp) passes.
+reset
+site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
+touch "${WORK}/pi/service-late"
+deploy --setup < /dev/null || fail "failed on a late service: $(cat "${WORK}/out")"
 
 # 6. A failed reboot check (ssh exit 255) stops the run instead of skipping the reboot.
 reset
