@@ -212,6 +212,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/settings/sources/bluetooth/pairing": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** Let new phones find and pair with Cantina for three minutes; returns Bluetooth's status with `pairing_until` */
+        readonly post: operations["postBluetoothPairing"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/settings/wifi": {
         readonly parameters: {
             readonly query?: never;
@@ -541,6 +558,12 @@ export interface components {
             readonly capabilities: components["schemas"]["SourceCapabilities"];
             /** @description Whether the Source may accept audio at all; a Source with no adapter is never enabled. */
             readonly enabled: boolean;
+            /**
+             * Format: uint64
+             * @description Unix seconds when the latest pairing window closes; it is open while this is in the
+             *      future. Null until a window opens, and again once the Source is switched off.
+             */
+            readonly pairing_until: number | null;
             readonly state: components["schemas"]["PlaybackState"];
         };
         /** @description Wire projection of per-source status keyed explicitly by each known [`SourceId`]. */
@@ -1423,6 +1446,53 @@ export interface operations {
             };
             /** @description The choice could not be saved (internal_error) */
             readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description RFC 9457 Problem Details error response */
+            readonly default: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly postBluetoothPairing: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Uniform versioned JSON envelope for HTTP success responses. */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_for_SourceStatus"];
+                };
+            };
+            /** @description No session (unauthorized) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Bluetooth is switched off (source_unavailable) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

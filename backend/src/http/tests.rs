@@ -2777,3 +2777,44 @@ async fn enabling_bluetooth_needs_a_session_shows_in_the_player_and_is_saved() {
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(read_json::<Problem>(res).await.code, ProblemCode::Conflict);
 }
+
+#[tokio::test]
+async fn pairing_needs_a_session_and_bluetooth_on_and_shows_in_the_player() {
+    let fixture = make_deterministic_router();
+    let router = &fixture.router;
+    let uri = "/api/settings/sources/bluetooth/pairing";
+
+    let res = settings_request(router, Method::POST, uri, None, None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        read_json::<Problem>(res).await.code,
+        ProblemCode::Unauthorized
+    );
+
+    let cookie = settings_login(router).await;
+    let cookie = Some(cookie.as_str());
+    let res = settings_request(router, Method::POST, uri, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        read_json::<Problem>(res).await.code,
+        ProblemCode::SourceUnavailable
+    );
+
+    let on = Some(r#"{"enabled":true}"#);
+    let bluetooth = "/api/settings/sources/bluetooth";
+    let res = settings_request(router, Method::PUT, bluetooth, cookie, on).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = settings_request(router, Method::POST, uri, cookie, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let status = read_json::<Envelope<SourceStatus>>(res).await.data;
+    let until = status.pairing_until.unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!((now + 170..=now + 181).contains(&until));
+
+    let res = settings_request(router, Method::GET, "/api/player", None, None).await;
+    let player = read_json::<Envelope<PlayerStateView>>(res).await.data;
+    assert_eq!(player.sources.bluetooth.pairing_until, Some(until));
+}

@@ -50,6 +50,10 @@ impl ServerState {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the route table, one entry per route"
+)]
 fn build_api_routes(include_mock_routes: bool) -> ApiRouter<ServerState> {
     let mut router = ApiRouter::new()
         .api_route(
@@ -115,6 +119,10 @@ fn build_api_routes(include_mock_routes: bool) -> ApiRouter<ServerState> {
                 handlers::put_source_enabled,
                 handlers::put_source_enabled_docs,
             ),
+        )
+        .api_route(
+            "/api/settings/sources/bluetooth/pairing",
+            post_with(handlers::post_pairing, handlers::post_pairing_docs),
         )
         .api_route(
             "/api/settings/wifi",
@@ -284,7 +292,15 @@ fn finalize_openapi(
     register_component_schema::<WsEvent>(&mut api, "WsEvent");
     register_component_schema::<Problem>(&mut api, "Problem");
     // Rust always serializes every field on these response views (as null when None).
-    mark_nullable_properties_required(&mut api, &["PlayerStateView", "TrackView", "SettingsView"]);
+    mark_nullable_properties_required(
+        &mut api,
+        &[
+            "PlayerStateView",
+            "TrackView",
+            "SettingsView",
+            "SourceStatus",
+        ],
+    );
     mark_nullable_properties_required(&mut api, &device::VIEW_SCHEMAS);
     mark_nullable_properties_required(&mut api, &wifi::VIEW_SCHEMAS);
     mark_nullable_properties_required(&mut api, &output::VIEW_SCHEMAS);

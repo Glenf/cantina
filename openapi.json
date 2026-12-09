@@ -908,6 +908,57 @@
         }
       }
     },
+    "/api/settings/sources/bluetooth/pairing": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Let new phones find and pair with Cantina for three minutes; returns Bluetooth's status with `pairing_until`",
+        "operationId": "postBluetoothPairing",
+        "responses": {
+          "default": {
+            "description": "RFC 9457 Problem Details error response",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Uniform versioned JSON envelope for HTTP success responses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_for_SourceStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bluetooth is switched off (source_unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/wifi": {
       "get": {
         "tags": [
@@ -2034,16 +2085,26 @@
             "description": "Whether the Source may accept audio at all; a Source with no adapter is never enabled.",
             "type": "boolean"
           },
+          "pairing_until": {
+            "description": "Unix seconds when the latest pairing window closes; it is open while this is in the\n future. Null until a window opens, and again once the Source is switched off.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
           "state": {
             "$ref": "#/components/schemas/PlaybackState"
           }
         },
         "required": [
           "available",
-          "enabled",
           "can_disable",
-          "state",
-          "capabilities"
+          "capabilities",
+          "enabled",
+          "pairing_until",
+          "state"
         ]
       },
       "SourcesView": {

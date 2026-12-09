@@ -676,3 +676,23 @@ pub(super) fn put_source_enabled_docs(op: TransformOperation<'_>) -> TransformOp
     let op = document_problem_status::<409>(op, "The Source cannot be switched off (conflict)");
     document_problem_status::<500>(op, "The choice could not be saved (internal_error)")
 }
+
+pub(super) async fn post_pairing(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> Result<ApiOk<SourceStatus>, Problem> {
+    require_session(&state, &headers)?;
+    Ok(ApiOk(state.app.open_pairing().await?))
+}
+
+pub(super) fn post_pairing_docs(op: TransformOperation<'_>) -> TransformOperation<'_> {
+    let op = op
+        .id("postBluetoothPairing")
+        .summary(
+            "Let new phones find and pair with Cantina for three minutes; returns Bluetooth's \
+             status with `pairing_until`",
+        )
+        .tag("settings");
+    let op = document_problem_status::<401>(op, "No session (unauthorized)");
+    document_problem_status::<409>(op, "Bluetooth is switched off (source_unavailable)")
+}

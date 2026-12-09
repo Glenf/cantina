@@ -131,6 +131,8 @@ function isSourceStatus(value: unknown): value is SourceStatus {
     typeof value.available === 'boolean' &&
     typeof value.enabled === 'boolean' &&
     typeof value.can_disable === 'boolean' &&
+    'pairing_until' in value &&
+    (value.pairing_until === null || typeof value.pairing_until === 'number') &&
     isPlaybackState(value.state) &&
     isObject(value.capabilities) &&
     'can_play_pause' in value.capabilities &&

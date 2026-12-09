@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Instant;
 
 use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
 
@@ -62,6 +63,9 @@ pub enum SourceCommand {
     /// Desired enabled state, sent at startup and on each change. The adapter keeps its daemon or
     /// hardware matching it; a disabled adapter stops playback and accepts no new audio.
     SetEnabled(bool),
+    /// Lets new phones find and pair with the Source until the deadline, while it is enabled.
+    /// Switching the Source off closes the window. Only Bluetooth acts on it.
+    OpenPairing(Instant),
 }
 
 /// Uniform boundary implemented by `AirPlay` and Mock adapters.

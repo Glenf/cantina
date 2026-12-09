@@ -42,7 +42,15 @@ fn non_empty_env(key: &str) -> Option<String> {
     })
 }
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(
+        unused_variables,
+        reason = "only the Linux Bluetooth adapter uses the name"
+    )
+)]
 fn build_linux_adapters(
+    device_name: &str,
     artwork: &ArtworkStore,
     event_tx: &mpsc::Sender<SourceEvent>,
     shutdown_rx: &watch::Receiver<bool>,
@@ -69,6 +77,7 @@ fn build_linux_adapters(
     adapters.insert(
         SourceId::Bluetooth,
         cantina_server::adapters::bluetooth::BluetoothAdapter::spawn(
+            device_name.to_owned(),
             event_tx.clone(),
             shutdown_rx.clone(),
         ),
@@ -144,6 +153,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (event_tx, event_rx) = mpsc::channel(256);
 
+    let settings_dir = resolve_settings_dir(mock_mode);
+    let settings = Settings::open(settings_dir.clone())?;
+
     let wiring = if mock_mode {
         let initial_volume = VolumeState::default();
         let output: Arc<dyn AudioOutput> = Arc::new(MockOutput::new(initial_volume));
@@ -163,7 +175,13 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 VolumeState::default()
             }
         };
-        let adapters = build_linux_adapters(&artwork, &event_tx, &shutdown_rx);
+        // Changing the name restarts Cantina, so reading it once is enough.
+        let device_name = settings
+            .read_values()
+            .ok()
+            .and_then(|view| view.device_name)
+            .unwrap_or_else(|| "Cantina".to_owned());
+        let adapters = build_linux_adapters(&device_name, &artwork, &event_tx, &shutdown_rx);
         RuntimeWiring {
             output,
             initial_volume,
@@ -171,9 +189,6 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
             mock_controller: None,
         }
     };
-
-    let settings_dir = resolve_settings_dir(mock_mode);
-    let settings = Settings::open(settings_dir.clone())?;
 
     let output = wiring.output.clone();
     let app = spawn_coordinator(

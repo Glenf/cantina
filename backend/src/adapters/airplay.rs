@@ -378,8 +378,8 @@ mod linux {
     pub(super) async fn send_command(bus: DbusBus, command: SourceCommand) -> Result<(), String> {
         let conn = connect_bus(bus).await?;
         match command {
-            // AirPlay cannot be disabled, so the Coordinator never sends this.
-            SourceCommand::SetEnabled(_) => Ok(()),
+            // AirPlay cannot be disabled or paired, so the Coordinator never sends these.
+            SourceCommand::SetEnabled(_) | SourceCommand::OpenPairing(_) => Ok(()),
             SourceCommand::PauseOrDrop => {
                 let proxy = ShairportSyncProxy::new(&conn)
                     .await
@@ -414,7 +414,8 @@ mod linux {
                     SourceCommand::Previous => player.previous().await,
                     SourceCommand::PauseOrDrop
                     | SourceCommand::SetVolume(_)
-                    | SourceCommand::SetEnabled(_) => Ok(()),
+                    | SourceCommand::SetEnabled(_)
+                    | SourceCommand::OpenPairing(_) => Ok(()),
                 };
                 res.map_err(|err| format!("shairport-sync MPRIS command failed: {err}"))
             }

@@ -4,24 +4,35 @@
 //! sends, reports whether the controller can be used at all, and reports and controls the
 //! connected phone's playback.
 
+use std::time::Instant;
+
 use crate::model::{PlaybackState, SourceCapabilities, TrackMetadata, VolumeLevel};
 
 /// The `Adapter1` state the adapter reconciles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per Adapter1 property"
+)]
 pub struct Observed {
     pub powered: bool,
     pub connectable: bool,
+    pub discoverable: bool,
+    pub pairable: bool,
     /// rfkill blocks the controller; `BlueZ` refuses to power it, so the Source is unavailable.
     pub blocked: bool,
 }
 
 impl Observed {
-    /// Builds the observation from `Adapter1`'s `Powered`, `Connectable` and `PowerState`.
+    /// Builds the observation from `Adapter1`'s `Powered`, `Connectable` and `PowerState`; the
+    /// pairing flags start closed.
     #[must_use]
     pub fn new(powered: bool, connectable: bool, power_state: &str) -> Self {
         Self {
             powered,
             connectable,
+            discoverable: false,
+            pairable: false,
             blocked: power_state == "off-blocked",
         }
     }
@@ -32,25 +43,48 @@ impl Observed {
 pub enum Action {
     PowerOn,
     MakeConnectable,
+    /// Discoverable and pairable, so a new phone can find Cantina and pair.
+    OpenPairing,
+    /// Neither discoverable nor pairable; paired phones still connect.
+    ClosePairing,
     DisconnectDevices,
     PowerOff,
 }
 
-/// The next steps that bring `observed` towards `enabled`. Each step changes a property, and the
+/// The next steps that bring `observed` towards `enabled` and an open or closed `pairing` window.
+///
+/// Discoverable and pairable only while the window is open. Each step changes a property, and the
 /// change triggers the next plan, so a plan only covers what the current observation shows.
 #[must_use]
-pub const fn plan(enabled: bool, observed: Observed) -> &'static [Action] {
+pub const fn plan(enabled: bool, pairing: bool, observed: Observed) -> &'static [Action] {
+    let open = observed.discoverable && observed.pairable;
+    let any_open = observed.discoverable || observed.pairable;
     if observed.blocked {
         &[]
-    } else if enabled && !observed.powered {
+    } else if !enabled {
+        // Powering off ends discoverability; a stale `Pairable` is closed when powered again.
+        if observed.powered {
+            &[Action::DisconnectDevices, Action::PowerOff]
+        } else {
+            &[]
+        }
+    } else if !observed.powered {
         &[Action::PowerOn]
-    } else if enabled && !observed.connectable {
+    } else if !observed.connectable {
         &[Action::MakeConnectable]
-    } else if !enabled && observed.powered {
-        &[Action::DisconnectDevices, Action::PowerOff]
+    } else if pairing && !open {
+        &[Action::OpenPairing]
+    } else if !pairing && any_open {
+        &[Action::ClosePairing]
     } else {
         &[]
     }
+}
+
+/// Whether a pairing window closing at `deadline` is open at `now`.
+#[must_use]
+pub fn window_open(deadline: Option<Instant>, now: Instant) -> bool {
+    deadline.is_some_and(|deadline| now < deadline)
 }
 
 /// What `BlueZ` shows for one connected phone: its audio stream and its AVRCP player, if any.
@@ -171,18 +205,20 @@ pub use linux::BluetoothAdapter;
 mod linux {
     use std::collections::{BTreeMap, HashMap};
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use futures_util::StreamExt;
     use tokio::sync::{mpsc, watch};
     use tracing::{debug, info, warn};
     use zbus::fdo::{ManagedObjects, ObjectManagerProxy};
     use zbus::proxy::CacheProperties;
-    use zbus::{Connection, MessageStream, OwnedObjectPath, OwnedVariant, proxy};
+    use zbus::{
+        Connection, DBusError, MessageStream, OwnedObjectPath, OwnedVariant, interface, proxy,
+    };
 
     use super::{
         Action, Observed, Phone, Player, Volume, level_to_avrcp, plan, report, select,
-        volume_report,
+        volume_report, window_open,
     };
     use crate::adapters::sleep_or_shutdown;
     use crate::model::{PlaybackState, SourceCapabilities, SourceId, TrackMetadata, VolumeLevel};
@@ -193,6 +229,12 @@ mod linux {
     const DEVICE_IFACE: &str = "org.bluez.Device1";
     const TRANSPORT_IFACE: &str = "org.bluez.MediaTransport1";
     const PLAYER_IFACE: &str = "org.bluez.MediaPlayer1";
+
+    /// Where Cantina's pairing agent lives on its system-bus connection.
+    const AGENT_PATH: &str = "/fi/cantina/agent";
+    /// `BlueZ`'s own pairing timeouts outlast the window by this much: a backstop that closes it
+    /// should Cantina stop. Cantina closes it first.
+    const BLUEZ_TIMEOUT_SLACK: Duration = Duration::from_secs(5);
 
     /// How long a phone has to honour a handoff pause before it is disconnected.
     const DROP_GRACE: Duration = Duration::from_secs(3);
@@ -205,11 +247,134 @@ mod linux {
         fn set_powered(&self, value: bool) -> zbus::Result<()>;
         #[zbus(property)]
         fn set_connectable(&self, value: bool) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_alias(&self, value: &str) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_discoverable(&self, value: bool) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_discoverable_timeout(&self, value: u32) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_pairable(&self, value: bool) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_pairable_timeout(&self, value: u32) -> zbus::Result<()>;
     }
 
     #[proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
     trait Device1 {
         fn disconnect(&self) -> zbus::Result<()>;
+        #[zbus(property)]
+        fn set_trusted(&self, value: bool) -> zbus::Result<()>;
+    }
+
+    #[proxy(
+        interface = "org.bluez.AgentManager1",
+        default_service = "org.bluez",
+        default_path = "/org/bluez"
+    )]
+    trait AgentManager1 {
+        fn register_agent(&self, agent: &OwnedObjectPath, capability: &str) -> zbus::Result<()>;
+        fn request_default_agent(&self, agent: &OwnedObjectPath) -> zbus::Result<()>;
+    }
+
+    #[derive(Debug, DBusError)]
+    #[zbus(prefix = "org.bluez.Error")]
+    enum AgentError {
+        Rejected,
+    }
+
+    /// `BlueZ`'s `NoInputNoOutput` pairing agent. It accepts only while a pairing window is open,
+    /// and trusts the phone it accepts, so the phone reconnects later. `BlueZ` does not ask it
+    /// about trusted phones, so paired phones reconnect outside the window. With
+    /// `NoInputNoOutput` the kernel accepts Just Works pairing by itself: `Pairable`, which only
+    /// the window sets, keeps strangers out, and this agent is the second lock.
+    struct Agent {
+        window: watch::Receiver<Option<Instant>>,
+    }
+
+    impl Agent {
+        /// The device path holds the phone's address, so neither it nor the name is logged.
+        async fn accept(
+            &self,
+            conn: &Connection,
+            device: &OwnedObjectPath,
+        ) -> Result<(), AgentError> {
+            if !window_open(*self.window.borrow(), Instant::now()) {
+                info!("Bluetooth request rejected: no pairing window is open");
+                return Err(AgentError::Rejected);
+            }
+            let trusted = async {
+                Device1Proxy::builder(conn)
+                    .path(device)
+                    .build()
+                    .await?
+                    .set_trusted(true)
+                    .await
+            };
+            if let Err(err) = trusted.await {
+                warn!(error = %err, "trusting a newly paired phone failed");
+            }
+            info!("Bluetooth request accepted in the pairing window");
+            Ok(())
+        }
+    }
+
+    #[allow(
+        clippy::unused_self,
+        clippy::missing_const_for_fn,
+        reason = "BlueZ calls these with nothing for Cantina to do"
+    )]
+    #[interface(name = "org.bluez.Agent1")]
+    impl Agent {
+        fn release(&self) {}
+
+        async fn request_authorization(
+            &self,
+            device: OwnedObjectPath,
+            #[zbus(connection)] conn: &Connection,
+        ) -> Result<(), AgentError> {
+            self.accept(conn, &device).await
+        }
+
+        async fn request_confirmation(
+            &self,
+            device: OwnedObjectPath,
+            passkey: u32,
+            #[zbus(connection)] conn: &Connection,
+        ) -> Result<(), AgentError> {
+            // Just Works: there is no one to compare the passkey with.
+            let _ = passkey;
+            self.accept(conn, &device).await
+        }
+
+        async fn authorize_service(
+            &self,
+            device: OwnedObjectPath,
+            uuid: String,
+            #[zbus(connection)] conn: &Connection,
+        ) -> Result<(), AgentError> {
+            debug!(%uuid, "BlueZ asks to authorize a service");
+            self.accept(conn, &device).await
+        }
+
+        fn cancel(&self) {}
+    }
+
+    /// Serves the agent on `conn` and makes it `BlueZ`'s default. A failure leaves pairing
+    /// impossible but Bluetooth otherwise working, so it is only logged.
+    async fn register_agent(conn: &Connection, window: watch::Receiver<Option<Instant>>) {
+        let registered = async {
+            conn.object_server()
+                .at(AGENT_PATH, Agent { window })
+                .await?;
+            let path = OwnedObjectPath::try_from(AGENT_PATH)?;
+            let manager = AgentManager1Proxy::new(conn).await?;
+            manager.register_agent(&path, "NoInputNoOutput").await?;
+            manager.request_default_agent(&path).await
+        };
+        match registered.await {
+            Ok(()) => info!("pairing agent registered"),
+            Err(err) => warn!(error = %err, "registering the pairing agent failed"),
+        }
     }
 
     #[proxy(interface = "org.bluez.MediaTransport1", default_service = "org.bluez")]
@@ -242,19 +407,35 @@ mod linux {
         desired: watch::Sender<Option<bool>>,
         /// Kept current by the supervisor; `None` while no phone is connected.
         target: watch::Sender<Option<Target>>,
+        /// When the pairing window closes; `None` once Bluetooth is switched off.
+        pairing: watch::Sender<Option<Instant>>,
     }
 
     impl BluetoothAdapter {
-        /// Creates the adapter and spawns its `BlueZ` supervisor bound to `shutdown`.
+        /// Creates the adapter and spawns its `BlueZ` supervisor bound to `shutdown`. Phones see
+        /// the controller as `name`, Cantina's device name.
         #[must_use]
         pub fn spawn(
+            name: String,
             events: mpsc::Sender<SourceEvent>,
             shutdown: watch::Receiver<bool>,
         ) -> Arc<Self> {
             let (desired, desired_rx) = watch::channel(None);
+            let (pairing, pairing_rx) = watch::channel(None);
             let target = watch::Sender::new(None);
-            tokio::spawn(run_supervisor(desired_rx, target.clone(), events, shutdown));
-            Arc::new(Self { desired, target })
+            tokio::spawn(run_supervisor(
+                desired_rx,
+                pairing_rx,
+                target.clone(),
+                events,
+                shutdown,
+                name,
+            ));
+            Arc::new(Self {
+                desired,
+                target,
+                pairing,
+            })
         }
     }
 
@@ -266,8 +447,25 @@ mod linux {
         fn send_command(&self, command: SourceCommand) -> BoxFuture<'_, Result<(), String>> {
             match command {
                 SourceCommand::SetEnabled(enabled) => {
+                    if !enabled {
+                        self.pairing.send_replace(None);
+                    }
                     self.desired.send_replace(Some(enabled));
                     Box::pin(async { Ok(()) })
+                }
+                SourceCommand::OpenPairing(deadline) => {
+                    // Never discoverable while off, even if this overtook a switch-off.
+                    let on = *self.desired.borrow() == Some(true);
+                    if on {
+                        self.pairing.send_replace(Some(deadline));
+                    }
+                    Box::pin(async move {
+                        if on {
+                            Ok(())
+                        } else {
+                            Err("Bluetooth is off".into())
+                        }
+                    })
                 }
                 SourceCommand::SetVolume(level) => {
                     Box::pin(set_volume(level, self.target.borrow().clone()))
@@ -343,7 +541,9 @@ mod linux {
                 info!("phone ignored the handoff pause; disconnecting it");
                 return disconnect(&conn, &phone.device).await;
             }
-            SourceCommand::SetVolume(_) | SourceCommand::SetEnabled(_) => Ok(()),
+            SourceCommand::SetVolume(_)
+            | SourceCommand::SetEnabled(_)
+            | SourceCommand::OpenPairing(_) => Ok(()),
         };
         result.map_err(|err| format!("phone {command:?} failed: {err}"))
     }
@@ -361,19 +561,23 @@ mod linux {
 
     async fn run_supervisor(
         mut desired: watch::Receiver<Option<bool>>,
+        mut pairing: watch::Receiver<Option<Instant>>,
         target: watch::Sender<Option<Target>>,
         events: mpsc::Sender<SourceEvent>,
         mut shutdown: watch::Receiver<bool>,
+        name: String,
     ) {
         let mut backoff = Duration::from_millis(500);
         let mut available = false;
         loop {
             match monitor_once(
                 &mut desired,
+                &mut pairing,
                 &target,
                 &events,
                 &mut shutdown,
                 &mut available,
+                &name,
             )
             .await
             {
@@ -509,10 +713,12 @@ mod linux {
     )]
     async fn monitor_once(
         desired: &mut watch::Receiver<Option<bool>>,
+        pairing: &mut watch::Receiver<Option<Instant>>,
         target: &watch::Sender<Option<Target>>,
         events: &mpsc::Sender<SourceEvent>,
         shutdown: &mut watch::Receiver<bool>,
         available: &mut bool,
+        name: &str,
     ) -> Result<(), String> {
         let conn = Connection::system()
             .await
@@ -549,6 +755,11 @@ mod linux {
             .await
             .map_err(|err| format!("Adapter1 proxy: {err}"))?;
         info!(adapter = %adapter_path, "connected to BlueZ");
+        // On every connection, so a restarted bluetoothd gets both again.
+        if let Err(err) = adapter.set_alias(name).await {
+            warn!(error = %err, "setting the Bluetooth name failed");
+        }
+        register_agent(&conn, pairing.clone()).await;
 
         // Retries a failed step and doubles as the health probe.
         let mut tick = tokio::time::interval(Duration::from_secs(5));
@@ -573,11 +784,15 @@ mod linux {
                 .get(&adapter_path)
                 .and_then(|ifaces| ifaces.get(ADAPTER_IFACE))
                 .ok_or("the Bluetooth controller went away")?;
-            let observed = Observed::new(
-                flag(props, "Powered"),
-                flag(props, "Connectable"),
-                text(props, "PowerState"),
-            );
+            let observed = Observed {
+                discoverable: flag(props, "Discoverable"),
+                pairable: flag(props, "Pairable"),
+                ..Observed::new(
+                    flag(props, "Powered"),
+                    flag(props, "Connectable"),
+                    text(props, "PowerState"),
+                )
+            };
 
             let phones = phones(&managed);
             let phone = select(&phones, current.as_deref(), &was_playing);
@@ -640,13 +855,17 @@ mod linux {
             last_volume = volume;
 
             let enabled = *desired.borrow_and_update();
+            let window = *pairing.borrow_and_update();
+            let pairing_open = window_open(window, Instant::now());
             if let Some(enabled) = enabled {
-                for &action in plan(enabled, observed) {
-                    if let Err(err) = apply(action, &adapter, &managed, &adapter_path).await {
+                for &action in plan(enabled, pairing_open, observed) {
+                    if let Err(err) = apply(action, &adapter, &managed, &adapter_path, window).await
+                    {
                         warn!(?action, error = %err, "BlueZ step failed");
                     }
                 }
             }
+            let window_closes = tokio::time::Instant::from_std(window.unwrap_or_else(Instant::now));
 
             tokio::select! {
                 changed = shutdown.changed() => {
@@ -664,6 +883,12 @@ mod linux {
                         return Ok(());
                     }
                 }
+                changed = pairing.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                }
+                () = tokio::time::sleep_until(window_closes), if pairing_open => {}
                 signal = signals.next() => {
                     if signal.is_none() {
                         return Err("BlueZ signal stream ended".into());
@@ -680,11 +905,33 @@ mod linux {
         adapter: &Adapter1Proxy<'_>,
         managed: &ManagedObjects,
         adapter_path: &OwnedObjectPath,
+        window: Option<Instant>,
     ) -> Result<(), String> {
         info!(?action, "reconciling Bluetooth controller");
         let result = match action {
             Action::PowerOn => adapter.set_powered(true).await,
             Action::MakeConnectable => adapter.set_connectable(true).await,
+            Action::OpenPairing => {
+                let left = window.map_or(Duration::ZERO, |w| {
+                    w.saturating_duration_since(Instant::now())
+                });
+                let timeout =
+                    u32::try_from((left + BLUEZ_TIMEOUT_SLACK).as_secs()).unwrap_or(u32::MAX);
+                async {
+                    adapter.set_discoverable_timeout(timeout).await?;
+                    adapter.set_pairable_timeout(timeout).await?;
+                    adapter.set_pairable(true).await?;
+                    adapter.set_discoverable(true).await
+                }
+                .await
+            }
+            Action::ClosePairing => {
+                async {
+                    adapter.set_discoverable(false).await?;
+                    adapter.set_pairable(false).await
+                }
+                .await
+            }
             Action::PowerOff => adapter.set_powered(false).await,
             Action::DisconnectDevices => {
                 let prefix = format!("{}/", adapter_path.as_str());
@@ -716,32 +963,90 @@ mod tests {
         Observed {
             powered,
             connectable,
+            discoverable: false,
+            pairable: false,
             blocked: false,
+        }
+    }
+
+    const fn with_pairing(discoverable: bool, pairable: bool) -> Observed {
+        Observed {
+            discoverable,
+            pairable,
+            ..obs(true, true)
         }
     }
 
     #[test]
     fn enabling_powers_on_then_makes_connectable() {
-        assert_eq!(plan(true, obs(false, false)), &[Action::PowerOn]);
-        assert_eq!(plan(true, obs(true, false)), &[Action::MakeConnectable]);
-        assert!(plan(true, obs(true, true)).is_empty());
+        assert_eq!(plan(true, false, obs(false, false)), &[Action::PowerOn]);
+        assert_eq!(
+            plan(true, false, obs(true, false)),
+            &[Action::MakeConnectable]
+        );
+        assert!(plan(true, false, obs(true, true)).is_empty());
     }
 
     #[test]
     fn disabling_disconnects_phones_before_powering_off() {
         assert_eq!(
-            plan(false, obs(true, true)),
+            plan(false, false, obs(true, true)),
             &[Action::DisconnectDevices, Action::PowerOff]
         );
-        assert!(plan(false, obs(false, false)).is_empty());
+        assert!(plan(false, false, obs(false, false)).is_empty());
+        // An open window does not keep a switched-off controller on.
+        assert_eq!(
+            plan(false, true, with_pairing(true, true)),
+            &[Action::DisconnectDevices, Action::PowerOff]
+        );
+    }
+
+    #[test]
+    fn a_window_opens_only_once_connectable_and_closes_when_it_ends() {
+        // Powering on and connectable come first.
+        assert_eq!(plan(true, true, obs(false, false)), &[Action::PowerOn]);
+        assert_eq!(
+            plan(true, true, obs(true, false)),
+            &[Action::MakeConnectable]
+        );
+        assert_eq!(
+            plan(true, true, with_pairing(false, false)),
+            &[Action::OpenPairing]
+        );
+        // BlueZ's own timeout ended one half early: the window is reopened while it lasts.
+        assert_eq!(
+            plan(true, true, with_pairing(false, true)),
+            &[Action::OpenPairing]
+        );
+        assert!(plan(true, true, with_pairing(true, true)).is_empty());
+        // Window over, or left open by an earlier run: closed, also when only half open.
+        assert_eq!(
+            plan(true, false, with_pairing(true, true)),
+            &[Action::ClosePairing]
+        );
+        assert_eq!(
+            plan(true, false, with_pairing(false, true)),
+            &[Action::ClosePairing]
+        );
+        assert!(plan(true, false, with_pairing(false, false)).is_empty());
+    }
+
+    #[test]
+    fn a_window_is_open_until_its_deadline() {
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_secs(1);
+        assert!(window_open(Some(later), now));
+        assert!(!window_open(Some(now), now));
+        assert!(!window_open(Some(now), later));
+        assert!(!window_open(None, now));
     }
 
     #[test]
     fn blocked_controller_is_left_alone_whatever_is_desired() {
         let blocked = Observed::new(false, false, "off-blocked");
         assert!(blocked.blocked);
-        assert!(plan(true, blocked).is_empty());
-        assert!(plan(false, blocked).is_empty());
+        assert!(plan(true, true, blocked).is_empty());
+        assert!(plan(false, false, blocked).is_empty());
         assert!(!Observed::new(false, false, "off").blocked);
         assert!(!Observed::new(true, true, "on").blocked);
     }
