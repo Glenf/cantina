@@ -59,3 +59,30 @@ jobs:
       - run: shellcheck deploy/rpi/*.sh deploy/rpi/tests/*.sh .githooks/*
       - run: bash deploy/rpi/tests/deploy-setup.test.sh
       - run: docker run --rm -v "$PWD/deploy/rpi:/src:ro" debian:trixie-slim bash /src/tests/apply-settings.test.sh
+
+  cross-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabihf, aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+          use-cache: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.25.1
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: deploy/rpi/build.sh --target all
