@@ -16,11 +16,11 @@ importers:
         specifier: ^1.85.0
         version: 1.88.0(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       '@ui-sdk/core':
-        specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24
+        specifier: 0.1.0-beta.26
+        version: 0.1.0-beta.26
       '@ui-sdk/svelte':
         specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24)(svelte@5.60.2(@typescript-eslint/types@8.74.0))
+        version: 0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.26)(svelte@5.60.2(@typescript-eslint/types@8.74.0))
     devDependencies:
       '@cloudflare/oxlint-config':
         specifier: ^0.2.0
@@ -652,8 +652,8 @@ packages:
     resolution: {integrity: sha512-XSZmOtMUbWCBIM+2BK134FyMFxmll1mW2mPLk/PSwYQYzGIPMgJAqL929U4qXVizLv7Xq5b7r41/o7Ombuwk0g==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
 
-  '@ui-sdk/core@0.1.0-beta.24':
-    resolution: {integrity: sha512-TuWtM1As1YzkciHUqEgdNho7KbhPYa23LDHAHZTc+Yo+epnKhEYP9EHJxHJaBc0DNqzkAueF+cnNnWSebCIKTQ==}
+  '@ui-sdk/core@0.1.0-beta.26':
+    resolution: {integrity: sha512-VP0AQxU2PBtFuVSXFUew4p80KVy0HuQY9rDKTgqO6C3ipRDeVSEsG7gX/nT3pJmm0Lb0ecXF6aJnURHsvcUuqw==}
 
   '@ui-sdk/svelte@0.1.0-beta.24':
     resolution: {integrity: sha512-VNHYO/npisyTYitb7oAkfzTXEV1NU8rbcU3am1UJRPFrcwCb8HZ1vF/i4QGHJ88QY6k935G+4tCYQoin+1yTSQ==}
@@ -2218,11 +2218,11 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       eslint-visitor-keys: 5.0.1
 
-  '@ui-sdk/core@0.1.0-beta.24': {}
+  '@ui-sdk/core@0.1.0-beta.26': {}
 
-  '@ui-sdk/svelte@0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.24)(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
+  '@ui-sdk/svelte@0.1.0-beta.24(@ui-sdk/core@0.1.0-beta.26)(svelte@5.60.2(@typescript-eslint/types@8.74.0))':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24
+      '@ui-sdk/core': 0.1.0-beta.26
       svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   '@vitest/browser-preview@5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(typescript@6.0.3))(vitest@5.1.1)':
