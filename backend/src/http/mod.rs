@@ -43,9 +43,10 @@ pub struct ServerState {
 impl ServerState {
     /// Static runtime metadata served by `GET /api/info` and WebSocket `hello` frames.
     #[must_use]
-    pub const fn info(&self) -> ServerInfo {
+    pub fn info(&self) -> ServerInfo {
         ServerInfo {
             mock_mode: self.mock.is_some(),
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
     }
 }

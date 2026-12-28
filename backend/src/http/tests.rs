@@ -256,6 +256,7 @@ async fn info_player_and_artwork_routes_return_versioned_responses() {
     let info: Envelope<ServerInfo> = read_json(res).await;
     assert_eq!(info.version, API_VERSION);
     assert!(!info.data.mock_mode);
+    assert_eq!(info.data.server_version, env!("CARGO_PKG_VERSION"));
 
     let res = fixture
         .router
@@ -791,7 +792,10 @@ async fn live_websocket_streams_hello_initial_state_updates_and_closes_on_shutdo
         hello,
         WsEvent::Hello {
             version: API_VERSION.to_owned(),
-            data: ServerInfo { mock_mode: false },
+            data: ServerInfo {
+                mock_mode: false,
+                server_version: env!("CARGO_PKG_VERSION").to_owned(),
+            },
         }
     );
 

@@ -567,9 +567,12 @@ impl<T: JsonSchema> OperationInput for ApiPath<T> {
 }
 
 /// Static appliance runtime metadata (`GET /api/info` and WebSocket `hello` event).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ServerInfo {
     pub mock_mode: bool,
+    /// Release version of the running Cantina build. The envelope's `version` is the API contract
+    /// version instead.
+    pub server_version: String,
 }
 
 /// Wire projection of active track metadata with HTTP artwork URL resolved at the seam.
