@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cross-compile Cantina on macOS and deploy to a Raspberry Pi (auto-detects armv7 vs aarch64).
+# Deploy Cantina to a Raspberry Pi (auto-detects armv7 vs aarch64): cross-compile it on macOS, or
+# with --release download a published binary, which needs no build tools.
 # Runs under macOS /bin/bash 3.2: no bash 4 features.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +11,9 @@ SITE_ENV="${SCRIPT_DIR}/site.env"
 DEFAULT_HOST="cantina@cantina.local"
 DEFAULT_RECEIVERS="airplay"
 DEFAULT_NAME="Cantina"
+RELEASES_URL="https://github.com/Glenf/cantina/releases"
+VERSION_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$'
+VERSION_TYPO_PATTERN='^v?[0-9]+(\.[0-9]+){0,2}$' # would otherwise be read as the host; an IP has four parts
 REBOOT_MARKER=/run/cantina-reboot-required
 SSH_WAIT_SECONDS=600
 REBOOT_WAIT_SECONDS=180
@@ -21,17 +25,21 @@ GLIBC_OVERRIDE=""
 SYNC_DEPLOY_ONLY=false
 SKIP_FRONTEND=false
 SETUP=false
+RELEASE=""
 
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [OPTIONS] [user@host]
 
-Build the SvelteKit 3 SPA + cross-compiled Rust binary on macOS and deploy to Raspberry Pi.
+Build the SvelteKit 3 SPA + cross-compiled Rust binary on macOS and deploy to Raspberry Pi,
+or deploy a published release with --release.
 Host: the argument, else PI_HOST in deploy/rpi/site.env, else ${DEFAULT_HOST}.
 
 Options:
   --setup               Set up the Pi end to end: ask for missing site.env values (in a terminal),
                         build, sync scripts, run setup.sh, reboot if needed, deploy, check services
+  --release [vX.Y.Z]    Download a GitHub Release binary (default: the latest) instead of building;
+                        works with --setup, not with --glibc or --skip-frontend
   --target armv7|arm64  Override remote architecture auto-detection
   --glibc <version>     Override glibc floor version passed to build.sh
   --sync-scripts        Only sync deploy/rpi/ scripts & templates to ~/cantina-deploy on the Pi
@@ -53,6 +61,17 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --setup)
       SETUP=true
+      shift
+      ;;
+    --release)
+      RELEASE="latest"
+      if [[ "${2:-}" =~ ${VERSION_PATTERN} ]]; then
+        RELEASE="$2"
+        shift
+      elif [[ "${2:-}" =~ ${VERSION_TYPO_PATTERN} ]]; then
+        echo "ERROR: Invalid release '$2' (expected vX.Y.Z)" >&2
+        exit 1
+      fi
       shift
       ;;
     --target)
@@ -88,6 +107,18 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ -n "${RELEASE}" ]] && [[ -n "${GLIBC_OVERRIDE}" || "${SKIP_FRONTEND}" == "true" ]]; then
+  echo "ERROR: --release installs a ready binary; --glibc and --skip-frontend only apply to a build." >&2
+  exit 1
+fi
+case "${TARGET_OVERRIDE}" in
+  ""|armv7|arm64) ;;
+  *)
+    echo "ERROR: Invalid --target '${TARGET_OVERRIDE}' (expected armv7 or arm64)" >&2
+    exit 1
+    ;;
+esac
 
 # Last KEY=value for a key in site.env, or empty. Never sourced, so a value cannot run code.
 site_env_value() {
@@ -175,6 +206,7 @@ fi
 # ControlPersist outlasts the local build between the first ssh and the sync; the exit trap ends it.
 # No ServerAlive: a long build on a busy Pi can stall replies, and keepalives would drop the session.
 MUX_DIR="$(mktemp -d /tmp/cantina-ssh.XXXXXX)" # short path: socket paths max out near 104 bytes
+# --release also downloads into MUX_DIR, so the exit trap removes that too.
 SSH_MUX="-o ControlMaster=auto -o ControlPath=${MUX_DIR}/sock -o ControlPersist=15m"
 close_mux() { command ssh -o "ControlPath=${MUX_DIR}/sock" -O exit -- "${PI_HOST}" 2>/dev/null || true; }
 trap 'close_mux; rm -rf "${MUX_DIR}"' EXIT
@@ -249,16 +281,57 @@ else
   esac
 fi
 
-build_args=(--target "${REMOTE_ARCH}")
-if [[ -n "${GLIBC_OVERRIDE}" ]]; then
-  build_args+=(--glibc "${GLIBC_OVERRIDE}")
-fi
-if [[ "${SKIP_FRONTEND}" == "true" ]]; then
-  build_args+=(--skip-frontend)
-fi
+# Downloads one release asset into MUX_DIR. --proto covers redirects too, so they stay on HTTPS.
+download_asset() {
+  local url="${RELEASES_URL}/download/${RELEASE}/$1"
+  [[ "${RELEASE}" != "latest" ]] || url="${RELEASES_URL}/latest/download/$1"
+  echo "==> Downloading ${url}"
+  if ! curl --proto '=https' -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time 30 \
+    -o "${MUX_DIR}/$1" "${url}"; then
+    echo "ERROR: Download failed: ${url}. Nothing on ${PI_HOST} was changed." >&2
+    exit 1
+  fi
+}
 
-BIN_LOCAL="$("${SCRIPT_DIR}/build.sh" --target "${REMOTE_ARCH}" --print-bin-path)"
-"${SCRIPT_DIR}/build.sh" "${build_args[@]}"
+# macOS has shasum; a minimal Linux may only have sha256sum.
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi < "$1" | cut -d ' ' -f 1
+}
+
+# Sets BIN_LOCAL to a downloaded, checked binary. SHA256SUMS comes from the same release, so this
+# catches a corrupt or mixed-up download, not a compromised release.
+fetch_release() {
+  local asset="cantina-server-${REMOTE_ARCH}" expected actual
+  download_asset SHA256SUMS
+  download_asset "${asset}"
+  expected="$(awk -v name="${asset}" '$2 == name || $2 == "*" name { print $1 }' "${MUX_DIR}/SHA256SUMS")"
+  if [[ -z "${expected}" ]]; then
+    echo "ERROR: SHA256SUMS has no entry for ${asset}. Nothing on ${PI_HOST} was changed." >&2
+    exit 1
+  fi
+  actual="$(sha256 "${MUX_DIR}/${asset}")"
+  if [[ "${actual}" != "${expected}" ]]; then
+    echo "ERROR: Checksum mismatch for ${asset}: expected ${expected}, got ${actual}. Nothing on ${PI_HOST} was changed." >&2
+    exit 1
+  fi
+  BIN_LOCAL="${MUX_DIR}/${asset}"
+  chmod 755 "${BIN_LOCAL}" # rsync -a keeps the mode, and curl does not set the executable bit
+}
+
+if [[ -n "${RELEASE}" ]]; then
+  fetch_release
+else
+  build_args=(--target "${REMOTE_ARCH}")
+  if [[ -n "${GLIBC_OVERRIDE}" ]]; then
+    build_args+=(--glibc "${GLIBC_OVERRIDE}")
+  fi
+  if [[ "${SKIP_FRONTEND}" == "true" ]]; then
+    build_args+=(--skip-frontend)
+  fi
+
+  BIN_LOCAL="$("${SCRIPT_DIR}/build.sh" --target "${REMOTE_ARCH}" --print-bin-path)"
+  "${SCRIPT_DIR}/build.sh" "${build_args[@]}"
+fi
 
 if [[ "${SETUP}" == "true" ]]; then
   sync_scripts

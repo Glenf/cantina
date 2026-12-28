@@ -416,21 +416,48 @@ For a single-Pi appliance, provisioning intentionally uses plain, idempotent bas
 
 ### One command (recommended)
 
-Flash the Pi (Stage 0), then on macOS:
+Flash the Pi (Stage 0), then on a Mac or Linux machine with `ssh`, `rsync` and `curl`:
 
 ```bash
-./deploy/rpi/deploy.sh --setup
+./deploy/rpi/deploy.sh --setup --release
 ```
+
+Without `--release` it builds the binary instead, which needs macOS and the Stage 4 toolchain.
 
 In a terminal it asks for anything missing from `deploy/rpi/site.env` (Pi host, receivers, device name; never tokens or URLs), saves the answers there (mode 0600, ignored by git; see `site.env.example`), and then:
 
-1. checks the device name and builds locally, so nothing on the Pi changes if either fails;
+1. checks the device name and downloads (or builds) the binary, so nothing on the Pi changes if either fails;
 2. waits for SSH if the Pi is still booting, and syncs `deploy/rpi/` to `~/cantina-deploy`;
 3. runs `setup.sh --base`, and reboots and waits if `/run/cantina-reboot-required` exists;
 4. pushes the binary and runs `setup.sh` with the stages from `RECEIVERS` plus `--cantina`;
 5. checks that PipeWire, WirePlumber, `cantina` and the selected receivers are active, and prints the UI address.
 
 A run with a complete `site.env` asks nothing and works without a terminal. Plain `./deploy/rpi/deploy.sh` (no `--setup`) only rebuilds, pushes the binary and restarts `cantina`; it uses `PI_HOST` from `site.env` unless a host is given. After the first setup, the device name and other runtime settings belong to the Pi (`/var/lib/cantina/settings.env`, see Stage 4).
+
+### Install a release (`--release`)
+
+`--release` downloads `cantina-server-armv7` or `cantina-server-arm64` from [GitHub Releases](https://github.com/Glenf/cantina/releases) instead of building, with or without `--setup`:
+
+```bash
+./deploy/rpi/deploy.sh --release          # latest
+./deploy/rpi/deploy.sh --release v1.2.3   # a specific version, also to roll back
+```
+
+It checks the binary against the release's `SHA256SUMS` before it changes anything on the Pi, and stops if the download fails or the checksum is missing or wrong. `SHA256SUMS` comes from the same release, so this catches a corrupt or mixed-up download, not a compromised release.
+
+Only the binary comes from the release. `setup.sh` and the templates come from your checkout, so for an exact match check out the same tag before `--setup`. `--glibc` and `--skip-frontend` only affect a build, so they are errors with `--release`.
+
+### Cut a release
+
+1. Bump `version` in the workspace `Cargo.toml` (run `cargo check` so `Cargo.lock` follows) and merge to `main`.
+2. Tag that commit on `main` and push the tag:
+
+   ```bash
+   git tag v1.2.3
+   git push origin v1.2.3
+   ```
+
+The release workflow builds both binaries and publishes them with `SHA256SUMS`. It fails if the tag and `Cargo.toml` disagree.
 
 ### Step by step
 
@@ -447,7 +474,7 @@ ssh cantina@cantina.local 'sudo reboot'
 # 3. After reboot, install receivers & cantina.service (can run stage-by-stage or --all)
 ssh cantina@cantina.local '~/cantina-deploy/setup.sh --cantina --airplay'
 
-# 4. Cross-compile and deploy Cantina from macOS (auto-detects armv7 on Pi 2B / arm64 on Pi 3B)
+# 4. Cross-compile and deploy Cantina from macOS, or add --release to download it (auto-detects armv7 on Pi 2B / arm64 on Pi 3B)
 ./deploy/rpi/deploy.sh cantina@cantina.local
 
 # 5. Run real-hardware verification checks
@@ -457,5 +484,5 @@ ssh cantina@cantina.local '~/cantina-deploy/verify.sh'
 | Script | Runs on | Purpose |
 |---|---|---|
 | [`deploy/rpi/setup.sh`](../deploy/rpi/setup.sh) | Raspberry Pi (`cantina`) | Idempotent staged setup (`--base`, `--bluetooth`, `--airplay`, `--cantina`, `--all`) |
-| [`deploy/rpi/deploy.sh`](../deploy/rpi/deploy.sh) | macOS dev host | Builds SvelteKit SPA + cross-compiles `cantina-server` (`cargo-zigbuild`, auto-detecting arch) + `rsync` + restarts `cantina.service`; `--setup` sets up the whole Pi from `site.env` |
+| [`deploy/rpi/deploy.sh`](../deploy/rpi/deploy.sh) | macOS dev host; macOS or Linux with `--release` | Builds SvelteKit SPA + cross-compiles `cantina-server` (`cargo-zigbuild`, auto-detecting arch) + `rsync` + restarts `cantina.service`; `--release` downloads the binary instead of building; `--setup` sets up the whole Pi from `site.env` |
 | [`deploy/rpi/verify.sh`](../deploy/rpi/verify.sh) | Raspberry Pi (`cantina`) | Checks lingering, services, PipeWire/`wpctl`, session D-Bus/MPRIS, Cantina ports, mDNS, and 1 GB RAM budget |
