@@ -23,7 +23,7 @@ bytes = "1"
 futures-util = "0.3"
 nix = { version = "0.32.0", default-features = false, features = ["fs", "net"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
-schemars = "0.9"
+schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
