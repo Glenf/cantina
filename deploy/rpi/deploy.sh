@@ -12,8 +12,8 @@ DEFAULT_HOST="cantina@cantina.local"
 DEFAULT_RECEIVERS="airplay"
 DEFAULT_NAME="Cantina"
 RELEASES_URL="https://github.com/Glenf/cantina/releases"
-VERSION_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$'
-VERSION_TYPO_PATTERN='^v?[0-9]+(\.[0-9]+){0,2}$' # would otherwise be read as the host; an IP has four parts
+VERSION_PATTERN='^(latest|v[0-9]+\.[0-9]+\.[0-9]+)$'
+VERSION_TYPO_PATTERN='^v?[0-9]+(\.[0-9]+){0,2}([-+].*)?$' # would otherwise be read as the host; an IP has four parts
 REBOOT_MARKER=/run/cantina-reboot-required
 SSH_WAIT_SECONDS=600
 REBOOT_WAIT_SECONDS=180
@@ -69,7 +69,7 @@ while [[ $# -gt 0 ]]; do
         RELEASE="$2"
         shift
       elif [[ "${2:-}" =~ ${VERSION_TYPO_PATTERN} ]]; then
-        echo "ERROR: Invalid release '$2' (expected vX.Y.Z)" >&2
+        echo "ERROR: Invalid release '$2' (expected vX.Y.Z or latest)" >&2
         exit 1
       fi
       shift

@@ -212,9 +212,9 @@ order="$(grep -oE '^curl|releases/.*|^rsync .*cantina-deploy|setup\.sh --base|^s
   || fail "release step order: ${order}"
 log_lacks "called build.sh"
 
-# 9c. --release before another option still means latest; --target picks the asset.
+# 9c. "latest" can be spelled out and is not the host; --target picks the asset.
 releases_reset
-deploy --release --target arm64 < /dev/null || fail "--release --target failed: $(cat "${WORK}/out")"
+deploy --release latest --target arm64 < /dev/null || fail "--release --target failed: $(cat "${WORK}/out")"
 log_has "sent 0755 latest/download arm64"
 log_has "cantina@cantina.local:/opt/cantina/bin/cantina-server"
 
@@ -249,7 +249,7 @@ for mode in plain setup; do
 done
 
 # 9e. Build-only options, an unknown target and a mistyped version are errors before any connection.
-for args in "--release --skip-frontend" "--glibc 2.36 --release v1.2.3" "--release --target all" "--release 1.2.3" "--release v1.2"; do
+for args in "--release --skip-frontend" "--glibc 2.36 --release v1.2.3" "--release --target all" "--release 1.2.3" "--release v1.2" "--release v1.2.3-rc1"; do
   releases_reset
   # shellcheck disable=SC2086 # a list of single-word options
   if deploy ${args} < /dev/null; then fail "'${args}' was accepted"; fi
