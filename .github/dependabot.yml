@@ -1,0 +1,33 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    ignore:
+      # Dependabot cannot move the matching `vite` alias or the pnpm overrides; run `vp migrate` in frontend/ instead.
+      - dependency-name: vite-plus
+      # Peers on the oxlint/tsrs versions that vite-plus pins, so update it together with vite-plus.
+      - dependency-name: "@cloudflare/oxlint-config"
+    groups:
+      # No update-types: a beta.N to beta.N+1 bump is neither minor nor patch, so it would fall out of the group.
+      ui-sdk:
+        patterns: ["@ui-sdk/*"]
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
