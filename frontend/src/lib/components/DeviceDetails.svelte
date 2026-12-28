@@ -1,10 +1,12 @@
 <!-- Read-only Pi details: read on open and on Refresh; Live re-reads every 2 s while the page is visible. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { cantina } from '#lib/state/cantina.svelte.ts';
   import { CantinaRequestError, errorMessage, HttpWsTransport } from '#lib/state/transport.ts';
   import type { DeviceView, NetworkView } from '#lib/types/cantina.ts';
   import Button from '#lib/ui/Button.svelte';
   import Disclosure from '#lib/ui/Disclosure.svelte';
+  import Row from '#lib/ui/Row.svelte';
   import Section from '#lib/ui/Section.svelte';
   import Switch from '#lib/ui/Switch.svelte';
   import { formatBytes, formatUptime } from '#lib/utils/format.ts';
@@ -247,6 +249,7 @@
 
     {#if failure}<p class="error" role="alert">{failure}</p>{/if}
   </div>
+  <Row label="Cantina version">{cantina.info?.server_version ?? NA}</Row>
 </Section>
 
 <style>

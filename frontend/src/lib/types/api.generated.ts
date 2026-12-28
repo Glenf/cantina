@@ -549,6 +549,11 @@ export interface components {
         /** @description Static appliance runtime metadata (`GET /api/info` and WebSocket `hello` event). */
         readonly ServerInfo: {
             readonly mock_mode: boolean;
+            /**
+             * @description Release version of the running Cantina build. The envelope's `version` is the API contract
+             *      version instead.
+             */
+            readonly server_version: string;
         };
         /** @description One systemd unit of Cantina. */
         readonly ServiceView: {

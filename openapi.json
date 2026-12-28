@@ -2101,10 +2101,15 @@
         "properties": {
           "mock_mode": {
             "type": "boolean"
+          },
+          "server_version": {
+            "description": "Release version of the running Cantina build. The envelope's `version` is the API contract\n version instead.",
+            "type": "string"
           }
         },
         "required": [
-          "mock_mode"
+          "mock_mode",
+          "server_version"
         ]
       },
       "ServiceView": {

@@ -90,7 +90,13 @@ function isPlaybackState(value: unknown): value is PlaybackState {
 }
 
 function isServerInfo(value: unknown): value is ServerInfo {
-  return isObject(value) && 'mock_mode' in value && typeof value.mock_mode === 'boolean';
+  return (
+    isObject(value) &&
+    'mock_mode' in value &&
+    'server_version' in value &&
+    typeof value.mock_mode === 'boolean' &&
+    typeof value.server_version === 'string'
+  );
 }
 
 function isVolumeState(value: unknown): value is VolumeState {

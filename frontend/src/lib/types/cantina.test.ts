@@ -33,12 +33,14 @@ const SAMPLE_PLAYER_STATE = {
   },
 };
 
+const SAMPLE_SERVER_INFO = { mock_mode: true, server_version: '1.2.3' };
+
 describe('wire contract decoders', () => {
   it('parses versioned hello and state WebSocket frames', () => {
     const hello = parseWsEvent(
-      JSON.stringify({ event: 'hello', version: '1.0', data: { mock_mode: true } }),
+      JSON.stringify({ event: 'hello', version: '1.0', data: SAMPLE_SERVER_INFO }),
     );
-    expect(hello).toEqual({ event: 'hello', version: '1.0', data: { mock_mode: true } });
+    expect(hello).toEqual({ event: 'hello', version: '1.0', data: SAMPLE_SERVER_INFO });
 
     const state = parseWsEvent(
       JSON.stringify({ event: 'state', version: '1.0', data: SAMPLE_PLAYER_STATE }),
@@ -52,10 +54,19 @@ describe('wire contract decoders', () => {
 
   it('rejects unversioned, malformed, or unknown WebSocket frames', () => {
     expect(parseWsEvent('not json')).toBeNull();
-    expect(parseWsEvent(JSON.stringify({ event: 'hello', data: { mock_mode: true } }))).toBeNull();
+    expect(parseWsEvent(JSON.stringify({ event: 'hello', data: SAMPLE_SERVER_INFO }))).toBeNull();
     expect(parseWsEvent(JSON.stringify({ event: 'unknown', version: '1.0', data: {} }))).toBeNull();
     expect(
-      parseWsEvent(JSON.stringify({ event: 'hello', version: '1.0', data: { mock_mode: 'yes' } })),
+      parseWsEvent(
+        JSON.stringify({
+          event: 'hello',
+          version: '1.0',
+          data: { ...SAMPLE_SERVER_INFO, mock_mode: 'yes' },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseWsEvent(JSON.stringify({ event: 'hello', version: '1.0', data: { mock_mode: true } })),
     ).toBeNull();
     expect(
       parseWsEvent(

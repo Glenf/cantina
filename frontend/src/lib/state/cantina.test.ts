@@ -44,7 +44,7 @@ class InMemoryTransport implements CantinaTransport {
   transportActions: Array<TransportAction> = [];
   mockCasts: Array<SourceId> = [];
   nextError: Error | null = null;
-  snapshotInfo: ServerInfo = { mock_mode: true };
+  snapshotInfo: ServerInfo = { mock_mode: true, server_version: '1.2.3' };
   snapshotPlayer: PlayerState = sampleState();
 
   connect(handlers: StreamHandlers): () => void {
@@ -113,6 +113,7 @@ describe('CantinaStore over transport seam', () => {
 
     await store.refreshSnapshot();
     expect(store.mockMode).toBe(true);
+    expect(store.info?.server_version).toBe('1.2.3');
     expect(store.state?.active_source).toBeNull();
 
     await store.setVolume(72);
