@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Seam test for deploy.sh (--setup and plain) and setup.sh --bluetooth. Runs on the Mac with stubbed
-# ssh, rsync, sleep and build.sh (and sudo, apt-get, systemctl and rfkill for setup.sh):
+# Seam test for deploy.sh (--setup, --release and plain) and setup.sh --bluetooth. Runs on the Mac with
+# stubbed ssh, rsync, curl, sleep and build.sh (and sudo, apt-get, systemctl and rfkill for setup.sh):
 #   bash deploy/rpi/tests/deploy-setup.test.sh
 set -euo pipefail
 
@@ -18,7 +18,7 @@ echo "ssh $*" >> "${STUB_LOG}"
 [[ -e "${STUB_PI}/down" ]] && exit 255
 cmd="${*: -1}"
 case "${cmd}" in
-  "uname -m") echo armv7l ;;
+  "uname -m") cat "${STUB_PI}/arch" 2>/dev/null || echo armv7l ;;
   *"setup.sh --base"*) [[ -e "${STUB_PI}/reboot-needed" ]] && touch "${STUB_PI}/marker"; true ;;
   "test -e /run/cantina-reboot-required") [[ -e "${STUB_PI}/marker-check-fails" ]] && exit 255; [[ -e "${STUB_PI}/marker" ]] ;;
   "sudo reboot") rm -f "${STUB_PI}/marker" "${STUB_PI}/reboot-needed"; exit 255 ;;
@@ -26,11 +26,35 @@ case "${cmd}" in
   *) true ;;
 esac
 EOF
-# shellcheck disable=SC2016 # expanded by the stub at run time
-printf '#!/bin/sh\necho "rsync $*" >> "${STUB_LOG}"\necho "RSYNC_RSH=${RSYNC_RSH}" >> "${STUB_LOG}"\n' > "${WORK}/bin/rsync"
+cat > "${WORK}/bin/rsync" <<'EOF'
+#!/bin/sh
+echo "rsync $*" >> "${STUB_LOG}"
+echo "RSYNC_RSH=${RSYNC_RSH}" >> "${STUB_LOG}"
+# A release binary is gone after the run, so record its mode and content here.
+for arg in "$@"; do
+  case "${arg}" in
+    /tmp/cantina-ssh.*) [ -n "$(find "${arg}" -perm 0755)" ] && echo "sent 0755 $(cat "${arg}")" >> "${STUB_LOG}" ;;
+  esac
+done
+exit 0
+EOF
+# Serves ${STUB_RELEASES}/<path below releases/>; like curl -f, a missing file is exit 22. Never the network.
+cat > "${WORK}/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "${STUB_LOG}"
+url="${*: -1}"
+out=""
+while [[ $# -gt 0 ]]; do
+  [[ "$1" == -o ]] && out="$2"
+  shift
+done
+file="${STUB_RELEASES}/${url#https://github.com/Glenf/cantina/releases/}"
+[[ -f "${file}" ]] || exit 22
+cat "${file}" > "${out}"
+EOF
 printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/sleep"
 chmod +x "${WORK}/bin/"*
-export PATH="${WORK}/bin:${PATH}" STUB_LOG="${WORK}/log" STUB_PI="${WORK}/pi"
+export PATH="${WORK}/bin:${PATH}" STUB_LOG="${WORK}/log" STUB_PI="${WORK}/pi" STUB_RELEASES="${WORK}/releases"
 
 # A copy of deploy/rpi with a fake build.sh, so site.env lands in the copy.
 reset() {
@@ -39,6 +63,7 @@ reset() {
   cp "${SRC}/deploy.sh" "${WORK}/rpi/"
   cat > "${WORK}/rpi/build.sh" <<'EOF'
 #!/bin/sh
+echo "called build.sh" >> "${STUB_LOG}"
 [ -e "${STUB_PI}/build-fails" ] && exit 1
 case " $* " in *" --print-bin-path "*) echo /tmp/cantina-server ;; *) echo "build $*" >> "${STUB_LOG}" ;; esac
 EOF
@@ -143,6 +168,93 @@ log_lacks "rsync -avz --delete"
 : > "${STUB_LOG}"
 deploy pi@other.local < /dev/null || fail "plain deploy with host failed"
 log_has "pi@other.local:/opt/cantina/bin/cantina-server"
+
+# 9. --release: a fake release directory, laid out like the GitHub download URLs.
+release() {
+  local dir="${STUB_RELEASES}/$1" arch
+  mkdir -p "${dir}"
+  for arch in armv7 arm64; do
+    printf '%s %s' "$1" "${arch}" > "${dir}/cantina-server-${arch}"
+  done
+  (cd "${dir}" && { shasum -a 256 cantina-server-* 2>/dev/null || sha256sum cantina-server-*; } > SHA256SUMS)
+}
+releases_reset() {
+  reset
+  site PI_HOST=cantina@cantina.local RECEIVERS=airplay DEVICE_NAME=Cantina
+  rm -rf "${STUB_RELEASES}"
+  release latest/download
+  release download/v1.2.3
+}
+RELEASES=https://github.com/Glenf/cantina/releases
+
+# 9a. Latest, plain deploy, host after --release: the armv7 asset lands executable, nothing is built.
+releases_reset
+deploy --release pi@other.local < /dev/null || fail "--release failed: $(cat "${WORK}/out")"
+log_has "${RELEASES}/latest/download/SHA256SUMS"
+log_has "${RELEASES}/latest/download/cantina-server-armv7"
+log_has "pi@other.local:/opt/cantina/bin/cantina-server"
+log_has "sent 0755 latest/download armv7"
+log_has "systemctl --user restart cantina.service"
+log_lacks "called build.sh"
+log_lacks "setup.sh --base"
+! grep '^curl ' "${STUB_LOG}" | grep -vE -- '--proto =https -fsSL --connect-timeout [0-9]+ --speed-limit [0-9]+ --speed-time [0-9]+' \
+  || fail "a curl call without the HTTPS, failure or timeout options"
+sent="$(grep -om1 '/tmp/cantina-ssh\.[^ ]*/cantina-server-armv7' "${STUB_LOG}")"
+[[ -n "${sent}" && ! -e "$(dirname "${sent}")" ]] || fail "download directory of '${sent}' left behind"
+log_has "-O exit"
+
+# 9b. Named version with --setup on arm64: download and check first, then the usual setup order.
+releases_reset
+echo aarch64 > "${WORK}/pi/arch"
+deploy --setup --release v1.2.3 < /dev/null || fail "--setup --release failed: $(cat "${WORK}/out")"
+order="$(grep -oE '^curl|releases/.*|^rsync .*cantina-deploy|setup\.sh --base|^sent .*|setup\.sh --airplay --cantina' "${STUB_LOG}" | tr '\n' '|')"
+[[ "${order}" == "curl|releases/download/v1.2.3/SHA256SUMS|curl|releases/download/v1.2.3/cantina-server-arm64|rsync -avz --delete -- ${WORK}/rpi/ cantina@cantina.local:~/cantina-deploy|setup.sh --base|sent 0755 download/v1.2.3 arm64|setup.sh --airplay --cantina|" ]] \
+  || fail "release step order: ${order}"
+log_lacks "called build.sh"
+
+# 9c. --release before another option still means latest; --target picks the asset.
+releases_reset
+deploy --release --target arm64 < /dev/null || fail "--release --target failed: $(cat "${WORK}/out")"
+log_has "sent 0755 latest/download arm64"
+log_has "cantina@cantina.local:/opt/cantina/bin/cantina-server"
+
+# An IP address after --release is still the host.
+releases_reset
+deploy --release 192.168.1.20 < /dev/null || fail "--release with an IP host failed: $(cat "${WORK}/out")"
+log_has "192.168.1.20:/opt/cantina/bin/cantina-server"
+
+# 9d. A bad release stops the run with its own error before the Pi is touched, and leaves no files behind.
+for mode in plain setup; do
+  for case in mismatch no-entry no-binary no-sums; do
+    releases_reset
+    dir="${STUB_RELEASES}/latest/download"
+    case "${case}" in
+      mismatch) echo tampered >> "${dir}/cantina-server-armv7"; error='Checksum mismatch for cantina-server-armv7' ;;
+      no-entry)
+        # The right hash under a longer name must not count.
+        sed 's/-armv7$/-armv7.old/' "${dir}/SHA256SUMS" > "${dir}/sums" && mv "${dir}/sums" "${dir}/SHA256SUMS"
+        error='SHA256SUMS has no entry for cantina-server-armv7' ;;
+      no-binary) rm "${dir}/cantina-server-armv7"; error='Download failed: .*/cantina-server-armv7' ;;
+      no-sums) rm "${dir}/SHA256SUMS"; error='Download failed: .*/SHA256SUMS' ;;
+    esac
+    args=(--release)
+    [[ "${mode}" == plain ]] || args=(--setup --release)
+    if deploy "${args[@]}" < /dev/null; then fail "${mode} ${case}: run succeeded"; fi
+    ! touched_pi || fail "${mode} ${case}: touched the Pi: $(cat "${STUB_LOG}")"
+    grep -q "${error}" "${WORK}/out" || fail "${mode} ${case}: wrong error: $(cat "${WORK}/out")"
+    log_lacks "called build.sh"
+    tmp="$(grep -om1 '/tmp/cantina-ssh\.[^/ ]*' "${STUB_LOG}")"
+    [[ -n "${tmp}" && ! -e "${tmp}" ]] || fail "${mode} ${case}: '${tmp}' left behind"
+  done
+done
+
+# 9e. Build-only options, an unknown target and a mistyped version are errors before any connection.
+for args in "--release --skip-frontend" "--glibc 2.36 --release v1.2.3" "--release --target all" "--release 1.2.3" "--release v1.2"; do
+  releases_reset
+  # shellcheck disable=SC2086 # a list of single-word options
+  if deploy ${args} < /dev/null; then fail "'${args}' was accepted"; fi
+  [[ ! -s "${STUB_LOG}" ]] || fail "'${args}' got past the option check: $(cat "${STUB_LOG}")"
+done
 
 # 7. setup.sh --bluetooth: a copy whose /etc/bluetooth points into ${WORK}; sudo runs its command
 #    unprivileged, apt-get, systemctl and rfkill only log.

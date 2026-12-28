@@ -42,31 +42,37 @@ You need:
 
 - A Raspberry Pi 2B or 3B, flashed with **Raspberry Pi OS Lite (Trixie)**. Use the 32-bit image on a Pi 2B and the 64-bit image on a Pi 3B.
 - In Raspberry Pi Imager, set the hostname to `cantina` and the user to `cantina`, and turn on SSH with key authentication.
-- A Mac with Rust, [Vite+](https://viteplus.dev), `pnpm`, and the cross-compile tools:
-
-  ```bash
-  brew install zig cargo-zigbuild cmake
-  rustup target add armv7-unknown-linux-gnueabihf aarch64-unknown-linux-gnu
-  ```
+- A Mac or Linux machine with `ssh`, `rsync` and `curl`, and a checkout of this repository.
 
 Then run one command from the repository root:
 
 ```bash
-./deploy/rpi/deploy.sh --setup
+./deploy/rpi/deploy.sh --setup --release
 ```
 
 The command asks for the Pi's SSH address and a speaker name, and saves them in `deploy/rpi/site.env`, which git ignores. It then does these steps:
 
-1. Builds Cantina for the Pi's architecture.
+1. Downloads the latest release for the Pi's architecture and checks its checksum.
 2. Sets up the base OS and PipeWire, and reboots the Pi if it needs to.
 3. Installs shairport-sync and the Cantina service.
 4. Checks that everything runs.
 
 When it finishes, open `http://cantina.local`. The first time you open Settings, you choose a PIN. If you forget the PIN, reset it on the Pi with `cantina-server set-pin`.
 
-To deploy a new build later, run `./deploy/rpi/deploy.sh`.
+To update later, run `./deploy/rpi/deploy.sh --release`. To install a specific version, add it: `--release v1.2.3`.
 
 For a manual install and a description of what the setup installs, read [docs/raspberry-pi.md](docs/raspberry-pi.md).
+
+### Build it yourself
+
+To install your own build instead of a release, you need a Mac with Rust, [Vite+](https://viteplus.dev), `pnpm`, and the cross-compile tools:
+
+```bash
+brew install zig cargo-zigbuild cmake
+rustup target add armv7-unknown-linux-gnueabihf aarch64-unknown-linux-gnu
+```
+
+Then leave out `--release`: `./deploy/rpi/deploy.sh --setup` for the first install, and `./deploy/rpi/deploy.sh` to deploy a new build.
 
 ## Development
 
